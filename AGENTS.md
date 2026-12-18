@@ -1,0 +1,43 @@
+# 상품 등록 도우미 (해외 구매대행)
+
+어머니가 쓰시는 단계형 도구. 타오바오 상품 정보를 넣으면 → 상품 확인 질문 → 신호등 판정 → 마진 계산 → ChatGPT 붙여넣기로 상품명·태그 받기 → 목록 저장.
+
+## 원칙
+- 화면: 한 화면 한 가지 일, 본문 18px 이상, 버튼 높이 48px 이상, 주 버튼 하나만 강조, 영어·전문용어 금지, 오류는 "무슨 일 + 뭘 누르면 되는지" 한 문장.
+- AI 비용 0원: 프로그램이 AI를 직접 부르지 않음. ChatGPT용 질문을 복사 → 어머니가 붙여 넣고 → 답을 다시 붙여 넣으면 `parseAnswer`가 읽음.
+- 판정이 불확실하면 절대 판매 가능(green)으로 두지 않음. 규칙과 ChatGPT 중 더 엄격한 쪽을 따름.
+- 판정 규칙·수수료·배송비는 코드에 넣지 않음.
+
+## 구조 (빌드 없음, 순수 HTML·JS 모듈)
+- `web/index.html`, `web/style.css` — 화면 틀과 디자인 토큰(토스형, 강조색 하나)
+- `web/app.js` — 화면(단계)과 동작
+- `web/logic.js` — 판정·마진·ChatGPT 질문/답 처리 (화면과 무관, 테스트 대상)
+- `web/rules.yaml` — **판정 규칙 파일**. 개발자가 아니어도 수정 가능. 출처(source)는 Phase 0에서 공식 자료로 채울 예정
+- `web/settings.json` — 환율·수수료·배송비 기본값(예시값). 화면의 설정에서 바꾼 값은 브라우저에 저장
+- `web/vendor/js-yaml.js` — YAML 읽기 라이브러리(4.1.0)
+- `extension/` — 크롬 확장 "상품 담기". `extract.js`가 엄마가 연 타오바오 화면 하나만 읽고, `#import=` 로 도우미에 넘김. 설치는 `extension/설치방법.md`
+- `.github/workflows/deploy.yml` — main에 올리면 테스트 후 `web/`을 GitHub Pages로 배포
+
+## 실행
+```bash
+npm install
+npm start        # http://localhost:5173
+```
+
+## 테스트
+```bash
+npm test         # 판정 샘플 10개, 마진, ChatGPT 답 읽기
+```
+
+## 배포
+GitHub 저장소 Settings → Pages → Source를 "GitHub Actions"로 두면, main에 push할 때마다 자동 배포돼요.
+배포 주소가 정해지면 `extension/config.js`의 `APP_URL`을 바꿔요.
+```bash
+git push origin main
+```
+
+## 아직 아닌 것 (다음 단계)
+- 저장은 브라우저(localStorage)에만 됨 → Supabase로 이전 예정
+- 확장은 가짜 타오바오 화면으로만 시험함. 실제 타오바오에서 이름·가격을 잘 읽는지 확인 필요
+- 환율 자동, 엑셀 대량등록 파일, 3-B 잘 팔리는 상품부터
+- rules.yaml·settings.json 값은 초안. 법령·관세청·네이버·쿠팡 공식 자료로 확인 필요

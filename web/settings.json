@@ -1,0 +1,14 @@
+{
+  "_설명": "마진 계산 기본값. 프로그램의 설정 화면에서 바꿀 수 있어요. 모든 값은 예시이며 Phase 0에서 실제 값(수수료·배송대행지 요금·면세 기준)을 확인해 고칠 예정이에요.",
+  "cnyKrw": 195,
+  "usdKrw": 1400,
+  "dutyFreeUsd": 150,
+  "dutyRate": 8,
+  "vatRate": 10,
+  "intlShippingKrw": 6000,
+  "packagingKrw": 500,
+  "naverFeeRate": 5.5,
+  "coupangFeeRate": 10.8,
+  "targetMarginRate": 25,
+  "minMarginRate": 15
+}

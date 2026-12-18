@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><title>상품 담기</title>
+<style>
+body{margin:0;width:300px;font:18px/1.6 "Pretendard Variable",Pretendard,-apple-system,"Malgun Gothic",sans-serif;background:#f6f7f9;color:#2b3038;word-break:keep-all}
+main{padding:20px;display:flex;flex-direction:column;gap:14px}
+h1{font-size:20px;margin:0}
+p{margin:0;font-size:16px;color:#555d69}
+button{font:inherit;font-weight:700;font-size:19px;min-height:60px;border:0;border-radius:14px;background:#3a67ad;color:#fff;cursor:pointer}
+button:hover{background:#2f5794}button:disabled{background:#b8c2d1}
+#msg.err{color:#b3261e;font-weight:600}
+</style></head>
+<body><main>
+<h1>이 상품을 담을까요?</h1>
+<p>번역해서 보고 있었다면, 한국어로 바뀐 그대로 담겨요. 상세 내용을 드래그해서 고른 뒤 누르면 그 글도 함께 담겨요.</p>
+<button id="go">이 상품 담기</button>
+<p id="msg" role="status"></p>
+</main><script type="module" src="popup.js"></script></body></html>
