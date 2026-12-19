@@ -129,11 +129,13 @@ export function suggestCategories(cats, text, limit = 6) {
   for (const [id, path] of cats) {
     const parts = path.toLowerCase().split('>');
     const leaf = parts.at(-1); let s = 0;
-    for (const w of words) {
-      if (leaf.includes(w)) s += 3;
-      else if (w.includes(leaf)) s += 2;
-      else if (parts.slice(0, -1).some(p => p.includes(w))) s += 1;
-    }
+    // 한국어 상품명은 보통 마지막 낱말이 "무슨 물건인지"라서 뒤 낱말일수록 무겁게 봄
+    words.forEach((w, i) => {
+      const wt = 1 + i;
+      if (leaf.includes(w)) s += 3 * wt;
+      else if (w.includes(leaf)) s += 2 * wt;
+      else if (parts.slice(0, -1).some(p => p.includes(w))) s += wt;
+    });
     if (s) scored.push([s, id, path]);
   }
   return scored.sort((a, b) => b[0] - a[0] || a[2].length - b[2].length).slice(0, limit).map(([, id, path]) => ({ id, path }));
