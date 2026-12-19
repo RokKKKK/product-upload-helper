@@ -3,7 +3,8 @@ import { judge, mergeLevel, LEVEL_TEXT, profit, recommendPrice, won, buildPrompt
 import { detailHtml, detailCanvas } from './detail.js';
 import { xlsx, zip } from './xlsx.js';
 import { photos as photoDb, dataUrlBytes } from './photodb.js';
-import { ORDER_STEPS, ORDER_CANCEL, ORDER_LABEL, nextStatus, nextLabel, inPeriod, orderStats, makeOrder } from './orders.js';
+import { ORDER_STEPS, ORDER_CANCEL, ORDER_LABEL, nextStatus, nextLabel, inPeriod, orderStats, makeOrder, parseOrderTable } from './orders.js';
+import { readTable } from './xlsx-read.js';
 import { naverRow, naverSheet, checkNaverItem, checkNaverSettings, suggestCategories, cleanCode, price10, photoNames } from './naver-excel.js';
 
 {
@@ -37,6 +38,7 @@ import { naverRow, naverSheet, checkNaverItem, checkNaverSettings, suggestCatego
   let settings = {};
   let items = [];
   let orders = [];
+  let oimpRows = [];
   const thumbs = {}; // 상품 번호 → 첫 사진 (보관함에서 읽어 둠)
   let lastScreen = null;
 
@@ -346,8 +348,9 @@ import { naverRow, naverSheet, checkNaverItem, checkNaverSettings, suggestCatego
       const shown = inP.filter(o => o.status === S.of && (!S.oq || `${o.title} ${o.no}`.toLowerCase().includes(S.oq.toLowerCase())));
       return `
       <header class="page-head"><div><h1>주문관리</h1><p class="small">주문을 적어 두고, 타오바오 주문부터 배송 끝까지 표시해요.</p></div>
-        <button class="btn pri" data-act="order-new">${ICONS.plus}주문 적기</button></header>
-      <div class="banner"><span>주문은 아직 자동으로 들어오지 않아요. 네이버·쿠팡 앱 알림을 받으면 "주문 적기"를 눌러 주세요.</span>
+        <div class="head-btns"><label class="btn out file-btn">${ICONS.sheet}주문 엑셀 가져오기<input type="file" accept=".xlsx,.csv" data-oimport="1"></label>
+        <button class="btn pri" data-act="order-new">${ICONS.plus}주문 적기</button></div></header>
+      <div class="banner"><span>주문은 아직 자동으로 들어오지 않아요. 판매자센터에서 받은 <strong>주문 엑셀</strong>을 가져오거나, 하나씩 "주문 적기"를 눌러 주세요.</span>
         <span class="head-btns"><a class="btn out sm" href="https://sell.smartstore.naver.com/" target="_blank" rel="noopener">네이버 주문 보기</a>
         <a class="btn out sm" href="https://wing.coupang.com/" target="_blank" rel="noopener">쿠팡 주문 보기</a></span></div>
       <div class="toolbar">
@@ -357,6 +360,31 @@ import { naverRow, naverSheet, checkNaverItem, checkNaverSettings, suggestCatego
       <div class="tabs" role="tablist">${[...ORDER_STEPS, ORDER_CANCEL].map(s2 => `<button role="tab" aria-selected="${S.of === s2.key}" data-act="orders-filter" data-f="${s2.key}">${s2.label} <span class="num">${st.by[s2.key]}</span></button>`).join('')}</div>
       <section class="card" style="gap:0" id="orders-body">${ordersBody(shown)}</section>
       <p class="small num">이 기간 예상 이익 ${won(st.profit)} (취소 제외) · 구매자 이름·전화번호·통관번호는 여기에 적지 않아요. 판매자센터에서 확인해요.</p>`;
+    },
+
+    'order-import': () => {
+      const m = S.oimp; const fresh = m.found.filter(o => !o.dup);
+      const pick = fresh.filter(o => m.sel[o.id]);
+      return `
+      <div class="progress"><div class="row"><span>주문 엑셀 가져오기</span><button class="link" data-act="go" data-to="orders">주문관리로</button></div></div>
+      <h1>주문 ${fresh.length}개를 찾았어요</h1>
+      <p class="lead">${esc(m.name)} · ${PLATS[m.plat].label} 주문으로 읽었어요.${m.found.length - fresh.length ? ` 이미 있는 주문 ${m.found.length - fresh.length}개는 건너뛰어요.` : ''}</p>
+      <div class="card">
+        <div class="field"><span>어느 판매처 주문인가요?</span>
+          <div class="seg" role="group" aria-label="판매처">${PLAT_ORDER.map(k => `<button aria-pressed="${m.plat === k}" data-act="oimp-plat" data-plat="${k}">${PLATS[k].label}</button>`).join('')}</div></div>
+        <p class="small">구매자 이름·주소·전화번호·통관번호는 읽지 않고 버려요. 주문번호·상품명·옵션·수량·가격·날짜·상태만 가져와요.</p>
+      </div>
+      <section class="card" style="gap:0">${fresh.length ? fresh.map(o => `<div class="orow">
+        <div class="otop"><label class="check" style="min-height:auto"><input type="checkbox" data-oisel="${esc(o.id)}" ${m.sel[o.id] ? 'checked' : ''}><strong>${esc(o.source)}</strong></label>
+          <span class="badge sm ${o.status === 'cancel' ? 'red' : o.status === 'done' ? 'green' : 'yellow'}">${ORDER_LABEL[o.status]}</span></div>
+        <span class="small num">${esc(new Date(o.ts).toLocaleDateString('ko-KR'))} · 주문번호 ${esc(o.no)} · ${o.qty}개 · ${won(o.price * o.qty)}${o.memo ? ` · ${esc(o.memo)}` : ''}</span>
+        <label class="field small-field">내 상품 ${o.matched ? '' : '<span class="small">— 못 찾았어요. 고르면 예상 이익이 계산돼요.</span>'}
+          <select data-oiitem="${esc(o.id)}"><option value="">고르지 않음</option>${items.map(x => `<option value="${esc(x.id)}" ${x.id === o.itemId ? 'selected' : ''}>${esc(x.title)}</option>`).join('')}</select></label>
+      </div>`).join('') : '<p class="empty">새로 가져올 주문이 없어요. 모두 이미 들어 있어요.</p>'}</section>
+      <div class="actions">
+        <button class="btn pri" data-act="oimp-save" ${pick.length ? '' : 'disabled'}>주문 ${pick.length}개 가져오기</button>
+        <button class="btn sec" data-act="go" data-to="orders">그만두기</button>
+      </div>`;
     },
 
     'order-new': () => {
@@ -542,6 +570,27 @@ import { naverRow, naverSheet, checkNaverItem, checkNaverSettings, suggestCatego
       </div></div>`;
   }).join('') : '<p class="empty">이 칸에 해당하는 주문이 없어요.</p>');
   const stat = (n, label, act, to, extra = '', hot = false) => `<button class="stat${hot ? ' hot' : ''}" data-act="${act}" ${to ? `data-to="${to}"` : ''} ${extra}><span class="num big-num">${n}</span><span>${label}</span></button>`;
+  // 주문 엑셀 → 미리보기
+  async function importOrders(file) {
+    try {
+      const rows = await readTable(await file.arrayBuffer());
+      oimpRows = rows; // 원본 표(구매자 정보 포함)는 화면 상태·저장소에 넣지 않음
+      S.oimp = { name: file.name, plat: '', found: [], sel: {} };
+      reparse(true);
+      if (!S.oimp.ok) { const miss = S.oimp.missing.join(', '); S.oimp = null; return toast(`주문 엑셀에서 "${miss}" 칸을 찾지 못했어요. 판매자센터에서 받은 주문 엑셀이 맞는지 봐 주세요.`); }
+      go('order-import');
+    } catch (err) {
+      toast(err.message === 'locked'
+        ? '비밀번호가 걸린 엑셀이에요. 엑셀에서 비밀번호를 넣고 연 다음 "다른 이름으로 저장"으로 새로 저장해서 올려 주세요.'
+        : '파일을 읽지 못했어요. 판매자센터에서 받은 .xlsx 또는 .csv 파일을 골라 주세요.');
+    }
+  }
+  function reparse(first) {
+    const m = S.oimp;
+    const r = parseOrderTable(oimpRows, items, orders, first ? '' : m.plat);
+    Object.assign(m, { plat: r.plat, found: r.found, ok: r.ok, missing: r.missing, sel: {} });
+    r.found.forEach(o => { if (!o.dup) m.sel[o.id] = true; });
+  }
   const saveOrders = () => store.set('gh.orders', orders);
   const ICONS = {
     plus: '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
@@ -556,7 +605,7 @@ import { naverRow, naverSheet, checkNaverItem, checkNaverSettings, suggestCatego
     ['start', '대시보드', 'home'], ['new', '새 상품 확인', 'search'], ['list', '상품관리', 'box'],
     ['excel', '네이버 엑셀 등록', 'sheet'], ['orders', '주문관리', 'cart'], ['settings', '설정', 'gear'],
   ];
-  const navOf = sc => (STEPS.includes(sc) ? 'new' : sc === 'upload' ? 'list' : sc === 'order-new' ? 'orders' : sc);
+  const navOf = sc => (STEPS.includes(sc) ? 'new' : sc === 'upload' ? 'list' : (sc === 'order-new' || sc === 'order-import') ? 'orders' : sc);
   function renderSide() {
     const cur = navOf(S.screen); const newOrders = orders.filter(o => o.status === 'paid').length;
     const todo = counts().todo;
@@ -706,6 +755,14 @@ import { naverRow, naverSheet, checkNaverItem, checkNaverSettings, suggestCatego
       saveOrders(); S.of = 'paid'; S.op = 7; go('orders');
       toast('주문을 저장했어요. 타오바오에서 주문하면 "타오바오에 주문했어요"를 눌러 주세요.');
     },
+    'oimp-plat': el => { S.oimp.plat = el.dataset.plat; reparse(); render(); },
+    'oimp-save': () => {
+      const m = S.oimp; const pick = m.found.filter(o => !o.dup && m.sel[o.id]);
+      const add = pick.map(({ dup, matched, source, ...o }) => ({ ...o, title: o.title || source }));
+      orders.unshift(...add); orders.sort((a, b) => b.ts - a.ts); saveOrders();
+      S.of = add.some(o => o.status === 'paid') ? 'paid' : add[0]?.status || 'paid'; S.op = null; S.oimp = null; oimpRows = []; go('orders');
+      toast(`주문 ${add.length}개를 가져왔어요.`, () => { const ids = new Set(add.map(o => o.id)); orders = orders.filter(o => !ids.has(o.id)); saveOrders(); render(); });
+    },
     'order-next': el => {
       const o = orders.find(x => x.id === el.dataset.id); const before = o.status;
       o.status = nextStatus(o.status); saveOrders(); render();
@@ -847,6 +904,12 @@ import { naverRow, naverSheet, checkNaverItem, checkNaverSettings, suggestCatego
     if (e.target.dataset.act === 'upload-check') actions['upload-check'](e.target);
     if (e.target.dataset.photo && e.target.files?.[0]) readPhoto(e.target.files[0]);
     if (e.target.dataset.photos && e.target.files?.length) addPhotos(e.target.files);
+    if (e.target.dataset.oimport && e.target.files?.[0]) importOrders(e.target.files[0]);
+    if (e.target.dataset.oisel) { S.oimp.sel[e.target.dataset.oisel] = e.target.checked; render(); }
+    if (e.target.dataset.oiitem !== undefined && e.target.dataset.oiitem) {
+      const o = S.oimp.found.find(x => x.id === e.target.dataset.oiitem); const it = items.find(x => x.id === e.target.value);
+      o.itemId = it?.id || ''; o.title = it?.title || ''; o.link = it?.link || ''; o.left = it ? Number(it[`${o.plat}Left`]) || 0 : 0; o.matched = !!it; render();
+    }
     if (e.target.dataset.of === 'itemId') { S.onew.price = ''; render(); }
     if (e.target.dataset.xsel) { S.xl.sel[e.target.dataset.xsel] = e.target.checked; render(); }
     if (e.target.dataset.xphoto && e.target.files?.length) {

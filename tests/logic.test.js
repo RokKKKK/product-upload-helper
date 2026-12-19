@@ -141,3 +141,27 @@ test('주문 기록: 단계 이동, 기간, 합계, 개인정보 칸 없음', as
   assert.equal(st.count, 2); assert.equal(st.by.paid, 1); assert.equal(st.by.cancel, 1);
   assert.equal(st.profit, 5800); assert.equal(st.sales, 34000);
 });
+
+test('주문 엑셀 가져오기: 칸 찾기, 상태, 중복, 개인정보 버림', async () => {
+  const { readTable, sniff } = await import('../web/xlsx-read.js');
+  const { parseOrderTable } = await import('../web/orders.js');
+  const { readFileSync } = await import('node:fs');
+  const buf = readFileSync(new URL('./fixtures/orders-naver.xlsx', import.meta.url));
+  assert.equal(sniff(buf), 'xlsx');
+  const rows = await readTable(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
+  const items = [{ id: 'a', title: '접이식 실리콘 도시락통 3칸 전자레인지 가능', naverLeft: 4200 }, { id: 'b', title: '캠핑용 LED 랜턴 충전식', naverLeft: 6100 }];
+  const existing = [{ plat: 'naver', no: '2026121700003' }];
+  const r = parseOrderTable(rows, items, existing);
+  assert.equal(r.ok, true); assert.equal(r.plat, 'naver'); assert.equal(r.found.length, 3);
+  const [a, b, c] = r.found;
+  assert.equal(a.no, '2026121900001'); assert.equal(a.qty, 2); assert.equal(a.price, 16390); assert.equal(a.itemId, 'a'); assert.equal(a.left, 4200);
+  assert.equal(a.memo, '옵션: 색상: 파랑'); assert.equal(new Date(a.ts).getDate(), 19);
+  assert.equal(b.status, 'shipping'); assert.equal(b.matched, false); assert.equal(b.price, 9900);
+  assert.equal(c.status, 'cancel'); assert.equal(c.dup, true);
+  const all = JSON.stringify(r.found);
+  assert.ok(!all.includes('홍길동') && !all.includes('010-1111') && !all.includes('P123'));
+  assert.equal(sniff(new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0, 0, 0, 0])), 'locked');
+  const csv = new TextEncoder().encode('주문번호,상품명,수량,결제금액\n"A1","캠핑용 LED 랜턴 충전식",1,"21,000"\n');
+  const r2 = parseOrderTable(await readTable(csv.buffer), items, [], 'coupang');
+  assert.equal(r2.found[0].price, 21000); assert.equal(r2.found[0].plat, 'coupang'); assert.equal(r2.found[0].left, 0);
+});
