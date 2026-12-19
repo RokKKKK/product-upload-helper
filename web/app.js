@@ -1,5 +1,5 @@
 import { load as parseYaml } from './vendor/js-yaml.js';
-import { judge, mergeLevel, LEVEL_TEXT, profit, recommendPrice, won, buildPrompt, parseAnswer, detailBlocks, DEFAULT_SHIPPING } from './logic.js';
+import { judge, mergeLevel, LEVEL_TEXT, profit, recommendPrice, won, buildPrompt, parseAnswer, detailBlocks, DEFAULT_SHIPPING, buildImagePrompt, chatgptLink, CHATGPT_URL } from './logic.js';
 import { detailHtml, detailCanvas } from './detail.js';
 import { xlsx, zip } from './xlsx.js';
 import { photos as photoDb, dataUrlBytes } from './photodb.js';
@@ -170,10 +170,12 @@ import { naverRow, naverSheet, checkNaverItem, checkNaverSettings, suggestCatego
       <p class="lead">판매에 문제가 없는지도 한 번 더 물어봐요.</p>
       <div class="card">
         <ol class="steps">
-          <li><div><strong>아래 버튼을 눌러 질문을 복사하세요</strong>
-            <button class="btn out" data-act="copy">질문 복사하기</button>
+          <li><div><strong>아래 버튼을 누르면 ChatGPT가 새 창으로 열려요</strong>
+            <span class="small">이 컴퓨터의 크롬에서 ChatGPT에 로그인해 두면 그 계정으로 열리고, 질문이 들어가 있어요. 질문이 안 보이면 입력칸에 붙여 넣기(Ctrl+V)만 하면 돼요.</span>
+            <button class="btn out" data-act="ask-gpt">ChatGPT에 물어보기</button>
+            <button class="link" style="align-self:flex-start" data-act="copy">질문만 복사하기</button>
             <textarea id="copy-fallback" readonly hidden aria-label="복사할 질문"></textarea></div></li>
-          <li><div><strong>ChatGPT 앱을 열고 붙여 넣으세요</strong><span class="small">타오바오 상세 사진을 캡처해서 같이 올리면 상세페이지 문구가 더 정확해져요. 답이 나올 때까지 기다려 주세요.</span></div></li>
+          <li><div><strong>ChatGPT가 답할 때까지 기다려요</strong><span class="small">타오바오 상세 사진을 캡처해서 같이 올리면 상세페이지 문구가 더 정확해져요. 답 아래의 복사 버튼을 누르면 답 전체가 복사돼요.</span></div></li>
           <li><div><strong>ChatGPT의 답을 통째로 복사해서 여기에 붙여 넣으세요</strong>
             <textarea id="f-gpt" data-bind="gpt" placeholder="예) [판정] 확인 필요&#10;[이유] …&#10;[상품명] …&#10;[태그] …">${esc(S.gpt)}</textarea>
             <button class="btn out" data-act="read-gpt">붙여 넣은 답 읽기</button></div></li>
@@ -210,6 +212,15 @@ import { naverRow, naverSheet, checkNaverItem, checkNaverSettings, suggestCatego
             <span class="small">직접 찍었거나 허락받은 사진만 올려 주세요. 위에서부터 순서대로 들어가요. (최대 8장)</span>
             ${S.photos.length ? `<div class="mine">${S.photos.map((p, i) => `<figure><img src="${p}" alt="내 사진 ${i + 1}"><button class="chip" data-act="photo-del" data-i="${i}">빼기</button></figure>`).join('')}</div>` : ''}
             ${S.photos.length < 8 ? `<label class="btn out file-btn">${S.photos.length ? '사진 더 올리기' : '내 사진 올리기'}<input id="f-photos" type="file" accept="image/*" multiple data-photos="1"></label>` : ''}
+          </div>
+          <div class="card"><div class="head-row"><h2>ChatGPT로 사진 다듬기</h2><span class="small">하고 싶을 때만</span></div>
+            <ol class="steps-list">
+              <li>아래 버튼을 누르면 부탁 문장이 복사되고 ChatGPT가 열려요.</li>
+              <li>ChatGPT에 <strong>내 상품 사진</strong>을 올리고, 부탁 문장을 붙여 넣어요.</li>
+              <li>다듬어진 사진을 저장한 다음, 위의 <strong>사진 더 올리기</strong>로 넣어요.</li>
+            </ol>
+            <button class="btn out" data-act="img-gpt">ChatGPT로 사진 다듬기</button>
+            <span class="small">상품 모양이나 색이 바뀌었으면 쓰지 마세요. 실제와 다르면 반품·신고될 수 있어요. 사진 만들기는 ChatGPT 사용 한도가 빨리 차니 꼭 필요할 때만 써 주세요.</span>
           </div>
           <div class="card"><h2>문구</h2>
             <label class="field">한 줄 소개<input id="d-intro" type="text" data-bind="detail.intro" value="${esc(d.intro)}" placeholder="예) 매일 쓰기 좋은 접이식 도시락통"></label>
@@ -556,6 +567,16 @@ import { naverRow, naverSheet, checkNaverItem, checkNaverSettings, suggestCatego
     },
     confirm: el => { S.confirmed = el.checked; render(); },
     'pick-price': el => { S.product.priceCny = el.dataset.v; render(); },
+    // 새 창은 누른 즉시 열어야 막히지 않음 → 창 먼저, 복사는 그다음
+    'ask-gpt': () => {
+      const q = buildPrompt(S.product, verdictNow(), platforms());
+      window.open(chatgptLink(q), '_blank', 'noopener');
+      copyText(q, 'ChatGPT를 열었어요. 질문도 복사해 두었어요.', 'copy-fallback');
+    },
+    'img-gpt': () => {
+      window.open(CHATGPT_URL, '_blank', 'noopener');
+      copyText(buildImagePrompt(S.title || S.product.name), '부탁 문장을 복사했어요. ChatGPT에 사진을 올리고 붙여 넣으세요.');
+    },
     copy: () => copyText(buildPrompt(S.product, verdictNow(), platforms()), '질문을 복사했어요. ChatGPT에 붙여 넣으세요.', 'copy-fallback'),
     'read-gpt': () => {
       const g = parseAnswer(S.gpt);

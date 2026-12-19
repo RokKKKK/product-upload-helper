@@ -132,3 +132,25 @@ export function detailBlocks(d, photos = []) {
   blocks.push({ type: 'note', title: '배송 안내', text: d.shipping || DEFAULT_SHIPPING });
   return blocks;
 }
+
+// ChatGPT 사진 다듬기 부탁 문장 (선택 기능). 상품 자체를 바꾸면 실제와 다른 상품을 보여 주게 되므로 배경·밝기만.
+export function buildImagePrompt(title) {
+  return [
+    `첨부한 사진은 제가 파는 상품${title ? ` "${String(title).slice(0, 60)}"` : ''}의 사진이에요.`,
+    '쇼핑몰 대표 사진으로 쓸 수 있게 다듬어 주세요.',
+    '',
+    '<꼭 지킬 것>',
+    '- 상품의 모양, 색, 크기, 무늬, 글자, 구성품은 절대 바꾸거나 더하거나 빼지 마세요.',
+    '- 바꿔도 되는 것: 배경(깨끗한 흰색 또는 밝은 단색), 밝기, 그림자, 기울기.',
+    '- 다른 회사 로고, 상표, 사람 얼굴은 넣지 마세요.',
+    '- 정사각형(1:1)으로, 상품이 가운데에 크게 오게 해 주세요.',
+    '- 사진 안에 글자를 새로 넣지 마세요.',
+  ].join('\n');
+}
+
+/** ChatGPT 새 창 주소. 질문이 짧으면 주소에 담아 바로 입력되게, 길면 빈 창(복사해 둔 질문을 붙여 넣음) */
+export const CHATGPT_URL = 'https://chatgpt.com/';
+export function chatgptLink(prompt, max = 7000) {
+  const q = encodeURIComponent(prompt || '');
+  return q && q.length <= max ? `${CHATGPT_URL}?q=${q}` : CHATGPT_URL;
+}

@@ -117,3 +117,11 @@ test('엑셀 파일(zip) 구조', async () => {
   const b = xlsx([['a', 1], ['한글\n줄', '']]);
   assert.equal(b[0], 0x50); assert.equal(b[1], 0x4b);
 });
+
+test('ChatGPT 새 창 주소와 사진 다듬기 문장', async () => {
+  const { chatgptLink, buildImagePrompt } = await import('../web/logic.js');
+  assert.ok(chatgptLink('안녕').startsWith('https://chatgpt.com/?q='));
+  assert.equal(chatgptLink('가'.repeat(5000)), 'https://chatgpt.com/');
+  const p = buildImagePrompt('도시락통');
+  assert.ok(p.includes('절대 바꾸거나') && p.includes('로고'));
+});
