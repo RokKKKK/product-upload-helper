@@ -83,9 +83,12 @@ export function buildPrompt(product, verdict, margins) {
     ['<부탁>',
      '1. 한국에서 구매대행으로 팔 때 문제될 만한 점(인증, 통관, 상표권, 판매처 정책)을 확인해 주세요.',
      '2. 네이버 상품명 가이드를 지켜 상품명을 만들어 주세요. 같은 말 반복, 관련 없는 검색어 나열, 브랜드 이름은 쓰지 마세요. 50자 안팎으로.',
-     '3. 검색 태그 10개를 쉼표로 나눠 주세요.'],
+     '3. 검색 태그 10개를 쉼표로 나눠 주세요.',
+     '4. 상세페이지에 쓸 문구를 만들어 주세요. 상세 사진 캡처를 함께 올렸다면 그 내용을 참고하되, 문장은 새로 써 주세요. 효과를 부풀리거나 의학적 효능, 최고·1위 같은 표현은 쓰지 마세요.'],
     ['<답변 형식> 이 모양 그대로, 다른 말은 붙이지 말고',
-     '[판정] 판매 가능 / 확인 필요 / 판매 불가 중 하나', '[이유] 한 문장', '[상품명] 상품명', '[태그] 태그1, 태그2, 태그3'],
+     '[판정] 판매 가능 / 확인 필요 / 판매 불가 중 하나', '[이유] 한 문장', '[상품명] 상품명', '[태그] 태그1, 태그2, 태그3',
+     '[한줄소개] 상품을 소개하는 한 문장', '[특징1] 짧은 제목 - 설명 한 문장', '[특징2] 짧은 제목 - 설명 한 문장', '[특징3] 짧은 제목 - 설명 한 문장',
+     '[사양] 소재: ○○ / 크기: ○○ / 구성: ○○', '[주의] 사용할 때 주의할 점 한 문장'],
   ];
   return sections.map(s => s.filter(Boolean).join('\n')).join('\n\n');
 }
@@ -99,7 +102,33 @@ export function parseAnswer(text) {
   const v = get('판정');
   const level = /불가/.test(v) ? 'red' : /확인/.test(v) ? 'yellow' : /가능/.test(v) ? 'green' : null;
   const tags = get('태그').split(/[,，#]/).map(t => t.trim()).filter(Boolean).slice(0, 10);
-  const out = { level, reason: get('이유'), title: get('상품명'), tags };
+  const feat = n => { const [t, ...d] = get(`특징${n}`).split(/\s+[-–—:]\s+/); return t ? { title: t.trim(), text: d.join(' - ').trim() } : null; };
+  const specs = get('사양').split(/\s*\/\s*/).map(x => x.split(/\s*[:：]\s*/)).filter(x => x[0] && x[1]).map(([k, ...v]) => ({ k, v: v.join(':') }));
+  const detail = { intro: get('한줄소개'), features: [1, 2, 3].map(feat).filter(Boolean), specs, caution: get('주의') };
+  const out = { level, reason: get('이유'), title: get('상품명'), tags, detail };
   out.ok = Boolean(out.title || out.level);
   return out;
+}
+
+// ── 상세페이지 ─────────────────────────────────────────
+// 기본 배송 안내 문구 (해외 구매대행 표시). 설정에서 바꿀 수 있게 하려면 settings.json으로 옮기면 돼요.
+// 기간은 예시예요. 반품·교환 안내는 판매처의 판매자 정보에 따로 적어야 해요(전자상거래법 확인 필요).
+export const DEFAULT_SHIPPING = '해외 구매대행 상품이에요. 주문 후 받기까지 보통 7~14일 걸려요. 받으려면 개인통관고유부호가 필요해요.';
+
+// 상세페이지 구성: 위에서 아래로 보여 줄 블록 목록 (사진은 엄마가 올린 사진만 씀)
+export function detailBlocks(d, photos = []) {
+  const blocks = [];
+  const ph = [...photos];
+  if (d.title) blocks.push({ type: 'head', title: d.title, text: d.intro || '' });
+  if (ph.length) blocks.push({ type: 'photo', src: ph.shift() });
+  (d.features || []).filter(f => f && (f.title || f.text)).forEach((f, i) => {
+    blocks.push({ type: 'feature', no: i + 1, title: f.title, text: f.text });
+    if (ph.length) blocks.push({ type: 'photo', src: ph.shift() });
+  });
+  ph.forEach(src => blocks.push({ type: 'photo', src }));
+  const specs = (d.specs || []).filter(s => s.k && s.v);
+  if (specs.length) blocks.push({ type: 'specs', rows: specs });
+  if (d.caution) blocks.push({ type: 'note', title: '사용할 때 알아 두세요', text: d.caution });
+  blocks.push({ type: 'note', title: '배송 안내', text: d.shipping || DEFAULT_SHIPPING });
+  return blocks;
 }

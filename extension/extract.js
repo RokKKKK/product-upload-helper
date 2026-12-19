@@ -33,5 +33,15 @@ export function extractProduct() {
     if (!imgs.includes(big)) imgs.push(big);
   });
 
-  return { name: name.slice(0, 200), prices, memo, images: imgs.slice(0, 8), link: location.href.split('#')[0] };
+  // 상세 설명 사진 (참고용). 늦게 뜨는 사진은 data-src 같은 속성에 주소가 있어요.
+  const detail = [];
+  document.querySelectorAll('[id*="desc" i] img,[class*="desc" i] img,[id*="detail" i] img,[class*="detail" i] img').forEach(img => {
+    let src = img.getAttribute('data-src') || img.getAttribute('data-ks-lazyload') || img.getAttribute('data-lazyload') || img.currentSrc || img.src || '';
+    if (src.startsWith('//')) src = 'https:' + src;
+    if (!/^https?:/.test(src) || /\.gif($|\?)|spaceball|blank/i.test(src)) return;
+    if (img.naturalWidth && img.naturalWidth < 200) return;
+    if (!detail.includes(src) && !imgs.includes(src)) detail.push(src);
+  });
+
+  return { name: name.slice(0, 200), prices, memo, images: imgs.slice(0, 8), detailImages: detail.slice(0, 30), link: location.href.split('#')[0] };
 }

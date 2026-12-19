@@ -1,12 +1,13 @@
 import { load as parseYaml } from './vendor/js-yaml.js';
-import { judge, mergeLevel, LEVEL_TEXT, profit, recommendPrice, won, buildPrompt, parseAnswer } from './logic.js';
+import { judge, mergeLevel, LEVEL_TEXT, profit, recommendPrice, won, buildPrompt, parseAnswer, detailBlocks, DEFAULT_SHIPPING } from './logic.js';
+import { detailHtml, detailCanvas } from './detail.js';
 
 {
   const $app = document.getElementById('app');
   const $toast = document.getElementById('toast');
   const ICON = { red: '⛔', yellow: '⚠️', green: '✅' };
-  const STEPS = ['info', 'questions', 'verdict', 'margin', 'title', 'done'];
-  const STEP_NAME = { info: '상품 정보', questions: '상품 확인', verdict: '팔아도 되는지 확인', margin: '하나 팔면 얼마 남는지', title: '검색에 잘 나오게', done: '저장' };
+  const STEPS = ['info', 'questions', 'verdict', 'margin', 'title', 'detail', 'done'];
+  const STEP_NAME = { info: '상품 정보', questions: '상품 확인', verdict: '팔아도 되는지 확인', margin: '하나 팔면 얼마 남는지', title: '검색에 잘 나오게', detail: '상세페이지 만들기', done: '저장' };
 
   // 판매처 (판매자센터 주소는 화면의 "열기" 버튼에만 씀)
   const PLATS = {
@@ -22,9 +23,10 @@ import { judge, mergeLevel, LEVEL_TEXT, profit, recommendPrice, won, buildPrompt
   };
   const blank = () => ({
     screen: 'start', prev: null,
-    product: { link: '', name: '', priceCny: '', chinaShipCny: '', memo: '', images: [], photo: '' },
+    product: { link: '', name: '', priceCny: '', chinaShipCny: '', memo: '', images: [], detailImages: [], photo: '' },
+    detail: { intro: '', features: [{}, {}, {}], specsText: '', caution: '', shipping: '' }, photos: [],
     priceChoices: [], imported: false,
-    answers: {}, confirmed: false, prices: {}, gpt: '', title: '', tags: '', error: '',
+    filter: 'all', q: '', answers: {}, confirmed: false, prices: {}, gpt: '', title: '', tags: '', error: '',
   });
   let S = blank();
   let settings = {};
@@ -63,16 +65,21 @@ import { judge, mergeLevel, LEVEL_TEXT, profit, recommendPrice, won, buildPrompt
 
   // ── 화면들 ──
   const screens = {
-    start: () => `
-      <h1>어떤 상품부터 시작할까요?</h1>
-      <div class="actions" style="margin-top:0">
-        <button class="btn pri big" data-act="go" data-to="info">타오바오 상품부터<small>찾아 둔 상품을 팔아도 되는지 확인해요</small></button>
-        <button class="btn out big" data-act="soon">잘 팔리는 상품부터<small>준비하고 있어요</small></button>
+    start: () => {
+      const n = counts();
+      return `
+      <div class="home-top"><span class="brand">상품 등록 도우미</span><button class="link" data-act="go" data-to="settings">설정</button></div>
+      <h1>오늘은 어떤 상품을 올릴까요?</h1>
+      <button class="btn pri big" data-act="new">새 상품 확인하기<small>타오바오에서 "상품 담기"를 누르거나, 여기서 직접 넣어요</small></button>
+      <div class="tiles">
+        <button class="tile" data-act="list-filter" data-f="todo"><span class="num">${n.todo}</span>올릴 상품</button>
+        <button class="tile" data-act="list-filter" data-f="naver"><span class="num">${n.naver}</span>네이버에 올림</button>
+        <button class="tile" data-act="list-filter" data-f="coupang"><span class="num">${n.coupang}</span>쿠팡에 올림</button>
       </div>
-      <div class="actions" style="margin-top:var(--s4)">
-        <button class="btn sec" data-act="go" data-to="list">올린 상품 목록 (${items.length}개)</button>
-        <button class="btn sec" data-act="go" data-to="settings">수수료·배송비 설정</button>
-      </div>`,
+      ${items.length ? `<div class="card" style="gap:0"><div class="head-row"><h2>최근 상품</h2><button class="link" data-act="list-filter" data-f="all">전체 보기 (${items.length})</button></div>
+        ${items.slice(0, 3).map(itemRow).join('')}</div>` : ''}
+      <button class="btn sec" data-act="soon">잘 팔리는 상품부터 찾기 (준비 중)</button>`;
+    },
 
     info: () => `${progress()}
       <h1>상품 정보를 넣어 주세요</h1>
@@ -95,7 +102,7 @@ import { judge, mergeLevel, LEVEL_TEXT, profit, recommendPrice, won, buildPrompt
         <label class="field">타오바오 상품 주소 <span class="small">(선택)</span>
           <input id="f-link" type="url" data-bind="product.link" value="${esc(S.product.link)}" placeholder="예) https://item.taobao.com/item.htm?id=…"></label>
         <label class="field">상품 사진 <span class="small">자동으로 못 가져왔을 때 캡처나 사진을 올려 주세요. (선택)</span>
-          <input id="f-photo" type="file" accept="image/*" data-photo="1"></label>
+          <span class="btn out file-btn">${S.product.photo ? '다른 사진으로 바꾸기' : '사진 고르기'}<input id="f-photo" type="file" accept="image/*" data-photo="1"></span></label>
       </div>
       ${S.error ? `<p class="err" role="alert">${esc(S.error)}</p>` : ''}
       <div class="actions">
@@ -162,7 +169,7 @@ import { judge, mergeLevel, LEVEL_TEXT, profit, recommendPrice, won, buildPrompt
           <li><div><strong>아래 버튼을 눌러 질문을 복사하세요</strong>
             <button class="btn out" data-act="copy">질문 복사하기</button>
             <textarea id="copy-fallback" readonly hidden aria-label="복사할 질문"></textarea></div></li>
-          <li><div><strong>ChatGPT 앱을 열고 붙여 넣으세요</strong><span class="small">답이 나올 때까지 기다려 주세요.</span></div></li>
+          <li><div><strong>ChatGPT 앱을 열고 붙여 넣으세요</strong><span class="small">타오바오 상세 사진을 캡처해서 같이 올리면 상세페이지 문구가 더 정확해져요. 답이 나올 때까지 기다려 주세요.</span></div></li>
           <li><div><strong>ChatGPT의 답을 통째로 복사해서 여기에 붙여 넣으세요</strong>
             <textarea id="f-gpt" data-bind="gpt" placeholder="예) [판정] 확인 필요&#10;[이유] …&#10;[상품명] …&#10;[태그] …">${esc(S.gpt)}</textarea>
             <button class="btn out" data-act="read-gpt">붙여 넣은 답 읽기</button></div></li>
@@ -180,9 +187,49 @@ import { judge, mergeLevel, LEVEL_TEXT, profit, recommendPrice, won, buildPrompt
       <div class="actions">
         ${v.level === 'red'
           ? `<button class="btn pri" data-act="go" data-to="verdict">판정 다시 보기</button>`
-          : `<button class="btn pri" data-act="go" data-to="done">${g?.ok ? '다음: 저장하기' : '상품명 없이 다음으로'}</button>`}
+          : `<button class="btn pri" data-act="go" data-to="detail">${g?.ok ? '다음: 상세페이지 만들기' : '상품명 없이 다음으로'}</button>`}
         <button class="btn sec" data-act="go" data-to="margin">이전으로</button>
       </div>`;
+    },
+
+    detail: () => {
+      const d = S.detail; const ref = S.product.detailImages || [];
+      return `<div class="wide">${progress()}
+      <h1>상세페이지를 만들어요</h1>
+      <p class="lead">ChatGPT가 써 준 문구에 내 사진을 붙이면 오른쪽처럼 만들어져요. 다 되면 사진으로 저장해서 판매처에 올려요.</p>
+      <div class="two">
+        <div class="col">
+          ${ref.length ? `<div class="card"><h2>타오바오 상세 사진</h2>
+            <p class="warn">판매자의 사진이라 그대로 쓰면 신고될 수 있어요. 내용만 참고해 주세요.</p>
+            <div class="refs">${ref.map(u => `<a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="참고 사진" referrerpolicy="no-referrer" loading="lazy"></a>`).join('')}</div></div>` : ''}
+          <div class="card"><h2>내 사진</h2>
+            <span class="small">직접 찍었거나 허락받은 사진만 올려 주세요. 위에서부터 순서대로 들어가요. (최대 8장)</span>
+            ${S.photos.length ? `<div class="mine">${S.photos.map((p, i) => `<figure><img src="${p}" alt="내 사진 ${i + 1}"><button class="chip" data-act="photo-del" data-i="${i}">빼기</button></figure>`).join('')}</div>` : ''}
+            ${S.photos.length < 8 ? `<label class="btn out file-btn">${S.photos.length ? '사진 더 올리기' : '내 사진 올리기'}<input id="f-photos" type="file" accept="image/*" multiple data-photos="1"></label>` : ''}
+          </div>
+          <div class="card"><h2>문구</h2>
+            <label class="field">한 줄 소개<input id="d-intro" type="text" data-bind="detail.intro" value="${esc(d.intro)}" placeholder="예) 매일 쓰기 좋은 접이식 도시락통"></label>
+            ${[0, 1, 2].map(i => `<div class="field"><span>특징 ${i + 1}</span>
+              <input id="d-f${i}t" type="text" data-feat="${i}" data-k="title" value="${esc(d.features[i]?.title)}" placeholder="짧은 제목  예) 접으면 3cm">
+              <input id="d-f${i}x" type="text" data-feat="${i}" data-k="text" value="${esc(d.features[i]?.text)}" placeholder="설명 한 문장"></div>`).join('')}
+            <label class="field">상품 정보 <span class="small">한 줄에 하나씩, "이름: 내용"으로 적어 주세요.</span>
+              <textarea id="d-specs" data-bind="detail.specsText" placeholder="소재: 실리콘&#10;크기: 20×15cm">${esc(d.specsText)}</textarea></label>
+            <label class="field">사용할 때 주의할 점<input id="d-caution" type="text" data-bind="detail.caution" value="${esc(d.caution)}" placeholder="예) 처음 쓰기 전에 깨끗이 씻어 주세요"></label>
+            <label class="field">배송 안내<textarea id="d-ship" data-bind="detail.shipping" style="min-height:96px">${esc(d.shipping || DEFAULT_SHIPPING)}</textarea></label>
+          </div>
+        </div>
+        <div class="col sticky">
+          <div class="card"><div class="head-row"><h2>미리보기</h2><span class="small">실제 크기의 절반 정도예요</span></div>
+            <div class="dp-frame" id="dp-preview">${previewHtml()}</div>
+            <button class="btn out" data-act="save-image">상세페이지 사진으로 저장</button>
+            <span class="small">저장한 사진을 판매처 상품 등록의 "상세설명"에 올리면 돼요.</span>
+          </div>
+        </div>
+      </div>
+      <div class="actions narrow">
+        <button class="btn pri" data-act="go" data-to="done">다음: 저장하기</button>
+        <button class="btn sec" data-act="go" data-to="title">이전으로</button>
+      </div></div>`;
     },
 
     done: () => {
@@ -234,21 +281,17 @@ import { judge, mergeLevel, LEVEL_TEXT, profit, recommendPrice, won, buildPrompt
       </div>`;
     },
 
-    list: () => `
-      <div class="progress"><div class="row"><span>올린 상품 목록</span><button class="link" data-act="home">처음으로</button></div></div>
+    list: () => {
+      const shown = filtered();
+      const tabs = [['all', '전체'], ['todo', '올릴 것 남음'], ['naver', '네이버 올림'], ['coupang', '쿠팡 올림']];
+      return `
+      <div class="progress"><div class="row"><span>상품 관리</span><button class="link" data-act="home">처음으로</button></div></div>
       <h1>저장한 상품 ${items.length}개</h1>
-      ${pending() ? `<p class="note">아직 판매처에 다 올리지 않은 상품이 ${pending()}개 있어요.</p>` : ''}
-      <div class="card" style="gap:0">
-        ${items.length ? items.map((it, i) => `<div class="item">
-          <div class="top"><strong>${esc(it.title)}</strong>${badge(it.level, true)}</div>
-          <span class="small num">예상 마진 네이버 ${won(it.naverLeft)} · 쿠팡 ${won(it.coupangLeft)} · ${esc(it.date)} 저장</span>
-          <span class="chips">${PLAT_ORDER.map(k => it[k]?.done
-            ? `<button class="chip ok" data-act="open-upload" data-id="${esc(it.id)}" data-plat="${k}">✓ ${PLATS[k].label} 올림 ${esc(it[k].date)}</button>`
-            : `<button class="chip" data-act="open-upload" data-id="${esc(it.id)}" data-plat="${k}">${PLATS[k].label}에 올리기</button>`).join('')}</span>
-          <button class="link" style="align-self:flex-start" data-act="del" data-i="${i}">목록에서 지우기</button>
-        </div>`).join('') : '<p class="empty">아직 저장한 상품이 없어요.</p>'}
-      </div>
-      <div class="actions"><button class="btn pri" data-act="new">상품 확인 시작하기</button></div>`,
+      <div class="tabs" role="tablist">${tabs.map(([f, t]) => `<button role="tab" aria-selected="${S.filter === f}" data-act="list-filter" data-f="${f}">${t}</button>`).join('')}</div>
+      <input id="f-q" type="text" data-q="1" value="${esc(S.q)}" placeholder="상품 이름으로 찾기" aria-label="상품 이름으로 찾기">
+      <div class="card" style="gap:0" id="list-body">${listBody(shown)}</div>
+      <div class="actions"><button class="btn pri" data-act="new">새 상품 확인하기</button></div>`;
+    },
 
     settings: () => `
       <div class="progress"><div class="row"><span>설정</span><button class="link" data-act="home">처음으로</button></div></div>
@@ -292,11 +335,55 @@ import { judge, mergeLevel, LEVEL_TEXT, profit, recommendPrice, won, buildPrompt
       S = { ...blank(), screen: 'info', imported: true, priceChoices: prices };
       S.product = { ...S.product, name: String(d.name || ''), memo: String(d.memo || ''), link: String(d.link || ''),
         priceCny: prices.length ? String(Math.min(...prices)) : '',
-        images: (Array.isArray(d.images) ? d.images : []).filter(u => /^https:\/\//.test(u)).slice(0, 8) };
+        images: (Array.isArray(d.images) ? d.images : []).filter(u => /^https:\/\//.test(u)).slice(0, 8),
+        detailImages: (Array.isArray(d.detailImages) ? d.detailImages : []).filter(u => /^https:\/\//.test(u)).slice(0, 30) };
       return true;
     } catch { toast('담아 온 정보를 읽지 못했어요. 직접 넣어 주세요.'); return false; }
   }
   const today = () => new Date().toLocaleDateString('ko-KR');
+  const counts = () => ({
+    todo: items.filter(it => PLAT_ORDER.some(k => !it[k]?.done)).length,
+    naver: items.filter(it => it.naver?.done).length,
+    coupang: items.filter(it => it.coupang?.done).length,
+  });
+  const filtered = () => items.filter(it => {
+    const f = S.filter || 'all';
+    const ok = f === 'all' || (f === 'todo' ? PLAT_ORDER.some(k => !it[k]?.done) : it[f]?.done);
+    return ok && (!S.q || String(it.title).toLowerCase().includes(S.q.toLowerCase()));
+  });
+  const listBody = shown => (shown.length ? shown.map(itemRow).join('')
+    : `<p class="empty">${items.length ? '조건에 맞는 상품이 없어요.' : '아직 저장한 상품이 없어요.'}</p>`);
+  const itemRow = it => `<div class="item">
+    <div class="top"><strong>${esc(it.title)}</strong>${badge(it.level, true)}</div>
+    <span class="small num">예상 마진 네이버 ${won(it.naverLeft)} · 쿠팡 ${won(it.coupangLeft)} · ${esc(it.date)} 저장</span>
+    <span class="chips">${PLAT_ORDER.map(k => it[k]?.done
+      ? `<button class="chip ok" data-act="open-upload" data-id="${esc(it.id)}" data-plat="${k}">✓ ${PLATS[k].label} 올림 ${esc(it[k].date)}</button>`
+      : `<button class="chip" data-act="open-upload" data-id="${esc(it.id)}" data-plat="${k}">${PLATS[k].label}에 올리기</button>`).join('')}</span>
+    ${S.screen === 'list' ? `<button class="link" style="align-self:flex-start" data-act="del" data-id="${esc(it.id)}">목록에서 지우기</button>` : ''}
+  </div>`;
+  const detailData = () => ({
+    title: S.title || S.product.name, intro: S.detail.intro, features: S.detail.features,
+    specs: String(S.detail.specsText || '').split('\n').map(l => l.split(/\s*[:：]\s*/)).filter(x => x[0] && x[1]).map(([k, ...v]) => ({ k: k.trim(), v: v.join(':').trim() })),
+    caution: S.detail.caution, shipping: S.detail.shipping || DEFAULT_SHIPPING,
+  });
+  const previewHtml = () => detailHtml(detailBlocks(detailData(), S.photos));
+  // 사진 여러 장을 860px 폭으로 줄여서 보관
+  function addPhotos(files) {
+    const list = [...files].slice(0, 8 - S.photos.length);
+    let left = list.length;
+    list.forEach(file => {
+      const img = new Image();
+      img.onload = () => {
+        const k = Math.min(1, 860 / img.width);
+        const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        S.photos.push(c.toDataURL('image/jpeg', 0.85)); URL.revokeObjectURL(img.src);
+        if (--left === 0) render();
+      };
+      img.onerror = () => { toast('열 수 없는 사진이 있어요. 다른 사진을 골라 주세요.'); if (--left === 0) render(); };
+      img.src = URL.createObjectURL(file);
+    });
+  }
   const pending = () => items.filter(it => PLAT_ORDER.some(k => !it[k]?.done)).length;
   // 복사: 안 되면 글을 보여 주고 직접 복사하게 함
   async function copyText(text, okMsg, fallbackId) {
@@ -364,23 +451,44 @@ import { judge, mergeLevel, LEVEL_TEXT, profit, recommendPrice, won, buildPrompt
     copy: () => copyText(buildPrompt(S.product, verdictNow(), platforms()), '질문을 복사했어요. ChatGPT에 붙여 넣으세요.', 'copy-fallback'),
     'read-gpt': () => {
       const g = parseAnswer(S.gpt);
-      if (g.ok) { S.title = g.title; S.tags = g.tags.join(', '); }
+      if (g.ok) {
+        S.title = g.title; S.tags = g.tags.join(', ');
+        const d = g.detail;
+        S.detail = { ...S.detail, intro: d.intro || S.detail.intro, caution: d.caution || S.detail.caution,
+          features: [0, 1, 2].map(i => d.features[i] || S.detail.features[i] || {}),
+          specsText: d.specs.length ? d.specs.map(x => `${x.k}: ${x.v}`).join('\n') : S.detail.specsText };
+      }
       render();
     },
     save: () => {
       const v = verdictNow(); const ps = platforms();
       items.unshift({ title: S.title || S.product.name, level: v.level, link: S.product.link, tags: S.tags,
         naverPrice: ps[0].price, naverLeft: ps[0].left, coupangPrice: ps[1].price, coupangLeft: ps[1].left,
-        date: today(), image: S.product.images?.[0] || '', id: String(Date.now()),
+        date: today(), image: S.product.images?.[0] || '', id: String(Date.now()), detail: detailData(),
         naver: { done: false }, coupang: { done: false } });
       store.set('gh.items', items);
       S.upload = { id: items[0].id, plat: 'naver', justSaved: true };
       go('upload');
     },
+    'list-filter': el => { S.filter = el.dataset.f; go('list'); },
     del: el => {
-      const i = Number(el.dataset.i); const [gone] = items.splice(i, 1);
+      const i = items.findIndex(x => x.id === el.dataset.id); if (i < 0) return;
+      const [gone] = items.splice(i, 1);
       store.set('gh.items', items); render();
       toast('목록에서 지웠어요.', () => { items.splice(i, 0, gone); store.set('gh.items', items); render(); });
+    },
+    'photo-del': el => { S.photos.splice(Number(el.dataset.i), 1); render(); },
+    'save-image': async el => {
+      el.disabled = true; el.textContent = '사진을 만들고 있어요…';
+      try {
+        const cv = await detailCanvas(detailBlocks(detailData(), S.photos));
+        const blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.9));
+        const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+        a.download = `상세페이지_${(S.title || S.product.name).slice(0, 20).replace(/[\\/:*?"<>|]/g, '')}.jpg`;
+        document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+        toast('상세페이지 사진을 저장했어요. "다운로드" 폴더에 있어요.');
+      } catch { toast('사진을 만들지 못했어요. 사진을 한 장 빼고 다시 눌러 주세요.'); }
+      el.disabled = false; el.textContent = '상세페이지 사진으로 저장';
     },
     'open-upload': el => { S.upload = { id: el.dataset.id, plat: el.dataset.plat, single: true }; go('upload'); },
     'upload-next': () => { S.upload = { ...S.upload, plat: PLAT_ORDER[PLAT_ORDER.indexOf(S.upload.plat) + 1], justSaved: false }; go('upload'); },
@@ -407,6 +515,7 @@ import { judge, mergeLevel, LEVEL_TEXT, profit, recommendPrice, won, buildPrompt
     if (e.target.dataset.act === 'confirm') actions.confirm(e.target);
     if (e.target.dataset.act === 'upload-check') actions['upload-check'](e.target);
     if (e.target.dataset.photo && e.target.files?.[0]) readPhoto(e.target.files[0]);
+    if (e.target.dataset.photos && e.target.files?.length) addPhotos(e.target.files);
   });
   $app.addEventListener('input', e => {
     const t = e.target;
@@ -416,6 +525,9 @@ import { judge, mergeLevel, LEVEL_TEXT, profit, recommendPrice, won, buildPrompt
       if (S.error) { S.error = ''; t.closest('.screen').querySelector('.err')?.remove(); }
       window.claude?.hot?.snapshot?.(() => S);
     }
+    if (t.dataset.feat) { S.detail.features[Number(t.dataset.feat)] = { ...S.detail.features[Number(t.dataset.feat)], [t.dataset.k]: t.value }; }
+    if (S.screen === 'detail' && (t.dataset.bind || t.dataset.feat)) { const pv = document.getElementById('dp-preview'); if (pv) pv.innerHTML = previewHtml(); }
+    if (t.dataset.q) { S.q = t.value; document.getElementById('list-body').innerHTML = listBody(filtered()); }
     if (t.dataset.set) { settings[t.dataset.set] = Number(t.value) || 0; store.set('gh.settings', settings); }
     if (t.dataset.price) {
       S.prices[t.dataset.price] = t.value.replace(/[^\d]/g, '');

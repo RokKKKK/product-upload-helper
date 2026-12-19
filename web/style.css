@@ -141,3 +141,54 @@ a.btn { text-decoration: none; }
 .saved-line { display: flex; align-items: center; gap: var(--s3); font-weight: 700; color: var(--grn); }
 .done-mark.sm { width: 44px; height: 44px; flex: none; }
 .done-mark.sm svg { width: 26px; height: 26px; }
+
+/* 넓은 화면 (상세페이지 만들기) */
+.screen:has(.wide) { max-width: none; }
+main:has(.wide) { max-width: 1180px; }
+.wide { display: flex; flex-direction: column; gap: var(--s4); }
+.two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 470px); gap: var(--s4); align-items: start; }
+.col { display: flex; flex-direction: column; gap: var(--s4); }
+.sticky { position: sticky; top: 16px; }
+.actions.narrow { max-width: 640px; width: 100%; align-self: center; }
+@media (max-width: 960px) { .two { grid-template-columns: minmax(0, 1fr); } .sticky { position: static; } }
+.head-row { display: flex; justify-content: space-between; align-items: baseline; gap: var(--s2); }
+.refs { display: flex; gap: var(--s2); overflow-x: auto; padding-bottom: 6px; }
+.refs img { width: 96px; height: 128px; object-fit: cover; border-radius: 8px; background: var(--track); flex: none; }
+.mine { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: var(--s2); }
+.mine figure { margin: 0; display: flex; flex-direction: column; gap: 6px; }
+.mine img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 10px; }
+.field > span:first-child { font-weight: 600; }
+
+/* 상세페이지 미리보기: 860px 디자인을 절반 크기로 */
+.dp-frame { border: 1px solid var(--line); border-radius: 12px; overflow: auto; max-height: 70vh; background: #fff; }
+.dp { width: 430px; max-width: 100%; margin: 0 auto; color: #22262d; text-align: center; font-size: 12px; line-height: 1.5; }
+.dp-head { padding: 44px 32px 36px; }
+.dp-head h3 { font-size: 22px; font-weight: 800; margin: 0 0 10px; line-height: 1.35; }
+.dp-head p, .dp-feat p { color: #5b6370; margin: 0; font-size: 12px; }
+.dp-photo { width: 100%; display: block; }
+.dp-feat { padding: 36px 42px 28px; }
+.dp-feat span { color: var(--acc); font-weight: 700; font-size: 10px; }
+.dp-feat h4 { font-size: 18px; margin: 4px 0 7px; font-weight: 800; }
+.dp-specs { text-align: left; padding: 32px; }
+.dp-specs h4, .dp-note h4 { font-size: 15px; margin: 0 0 10px; }
+.dp-specs div { display: grid; grid-template-columns: 90px 1fr; padding: 9px 4px; border-top: 1px solid #e3e6ea; }
+.dp-specs div:last-child { border-bottom: 1px solid #e3e6ea; }
+.dp-specs div span:first-child { color: #5b6370; }
+.dp-note { text-align: left; background: #f3f5f8; margin: 12px 32px; padding: 18px 16px; border-radius: 0; }
+.dp-note p { color: #5b6370; margin: 0; font-size: 11px; }
+.dp > :last-child { margin-bottom: 24px; }
+/* 파일 고르기: 영어 기본 버튼 대신 한국어 버튼 */
+.file-btn { position: relative; overflow: hidden; }
+.file-btn input[type=file] { position: absolute; inset: 0; opacity: 0; cursor: pointer; min-height: 0; border: 0; padding: 0; }
+.file-btn:focus-within { outline: 3px solid var(--acc); outline-offset: 2px; }
+
+/* 상품 관리 홈 */
+.home-top { display: flex; justify-content: space-between; align-items: center; }
+.brand { font-weight: 800; color: var(--acc-press); font-size: 18px; }
+.tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s2); }
+.tile { font: inherit; font-size: 16px; color: var(--sub); background: var(--card); border: 0; border-radius: var(--r-card); box-shadow: var(--shadow); padding: var(--s3) var(--s2); min-height: 96px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; cursor: pointer; }
+.tile .num { font-size: 30px; font-weight: 800; color: var(--ink); line-height: 1.2; }
+.tile:hover { outline: 2px solid var(--acc-soft); }
+.tabs { display: flex; gap: var(--s2); overflow-x: auto; }
+.tabs button { font: inherit; font-size: 17px; min-height: 48px; padding: 0 16px; border-radius: 999px; border: 1.5px solid var(--line); background: #fff; color: var(--ink); cursor: pointer; flex: none; }
+.tabs button[aria-selected=true] { background: var(--ink); border-color: var(--ink); color: #fff; font-weight: 700; }

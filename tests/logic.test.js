@@ -75,3 +75,16 @@ test('ChatGPT 질문에는 답변 형식이 들어 있다', () => {
   assert.match(t, /\[상품명\]/);
   assert.match(t, /네이버: 판매가 10,000원/);
 });
+
+test('ChatGPT 답에서 상세페이지 문구를 읽음', async () => {
+  const { parseAnswer, detailBlocks } = await import('../web/logic.js');
+  const a = parseAnswer(`[판정] 확인 필요\n[이유] 식품 접촉\n[상품명] 접이식 도시락통\n[태그] 도시락, 캠핑\n[한줄소개] 접어서 넣는 도시락통\n[특징1] 접이식 - 납작하게 접혀요\n[특징2] 실리콘 - 말랑해요\n[특징3] 밀폐 - 국물이 안 새요\n[사양] 소재: 실리콘 / 크기: 20cm\n[주의] 전자레인지 뚜껑 열고`);
+  assert.equal(a.detail.intro, '접어서 넣는 도시락통');
+  assert.equal(a.detail.features.length, 3);
+  assert.deepEqual(a.detail.features[0], { title: '접이식', text: '납작하게 접혀요' });
+  assert.deepEqual(a.detail.specs[0], { k: '소재', v: '실리콘' });
+  const blocks = detailBlocks({ ...a.detail, title: a.title }, ['p1', 'p2']);
+  assert.equal(blocks[0].type, 'head');
+  assert.ok(blocks.some(b => b.type === 'specs'));
+  assert.ok(!JSON.stringify(blocks).includes('반품'));
+});
