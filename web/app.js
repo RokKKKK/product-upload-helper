@@ -8,6 +8,12 @@ import { judge, mergeLevel, LEVEL_TEXT, profit, recommendPrice, won, buildPrompt
   const STEPS = ['info', 'questions', 'verdict', 'margin', 'title', 'done'];
   const STEP_NAME = { info: '상품 정보', questions: '상품 확인', verdict: '팔아도 되는지 확인', margin: '하나 팔면 얼마 남는지', title: '검색에 잘 나오게', done: '저장' };
 
+  // 판매처 (판매자센터 주소는 화면의 "열기" 버튼에만 씀)
+  const PLATS = {
+    naver: { label: '네이버', full: '네이버 스마트스토어', center: '네이버 판매자센터', url: 'https://sell.smartstore.naver.com/', price: 'naverPrice' },
+    coupang: { label: '쿠팡', full: '쿠팡', center: '쿠팡 판매자센터(윙)', url: 'https://wing.coupang.com/', price: 'coupangPrice' },
+  };
+  const PLAT_ORDER = ['naver', 'coupang'];
   let RULES = { questions: [], rules: [] };
   let DEFAULTS = {};
   const store = {
@@ -190,28 +196,55 @@ import { judge, mergeLevel, LEVEL_TEXT, profit, recommendPrice, won, buildPrompt
         <div class="rows">${ps.map(p => `<span>${p.label} 판매가 ${won(p.price)}</span><span>${leftText(p.left)}</span>`).join('')}</div>
         ${S.tags ? `<p class="small">태그: ${esc(S.tags)}</p>` : ''}
       </div>
-      <p class="note">아직 판매처에 올라가지는 않아요. 목록에 저장만 해요.</p>
+      <p class="note">판매처에 자동으로 올라가지는 않아요. 저장하면 네이버와 쿠팡에 올리는 방법을 하나씩 알려 드려요.</p>
       <div class="actions">
-        <button class="btn pri" data-act="save">목록에 저장하기</button>
+        <button class="btn pri" data-act="save">저장하고 판매처에 올리기</button>
         <button class="btn sec" data-act="go" data-to="title">이전으로</button>
       </div>`;
     },
 
-    saved: () => `
-      <div class="done-mark" aria-hidden="true"><svg viewBox="0 0 40 40"><path d="M10 21 l7 7 l13 -15"/></svg></div>
-      <h1 style="text-align:center">목록에 저장했어요</h1>
+    upload: () => {
+      const it = items.find(x => x.id === S.upload?.id);
+      if (!it) return '<h1>상품을 찾지 못했어요</h1><div class="actions"><button class="btn pri" data-act="go" data-to="list">목록으로</button></div>';
+      const key = S.upload.plat; const P = PLATS[key]; const st = it[key] || {};
+      const n = PLAT_ORDER.indexOf(key) + 1; const last = S.upload.single || key === PLAT_ORDER.at(-1);
+      const row = (label, value, what) => `<div class="copyrow"><span class="small">${label}</span><strong class="num">${esc(value)}</strong>
+        <button class="chip" data-act="copy-val" data-what="${what}">복사</button></div>`;
+      return `
+      <div class="progress"><div class="row"><span>판매처에 올리기 · ${P.label}${S.upload.single ? '' : ` (${n} / ${PLAT_ORDER.length})`}</span>
+        <button class="link" data-act="go" data-to="list">목록으로</button></div></div>
+      ${S.upload.justSaved && key === 'naver' ? `<div class="saved-line"><div class="done-mark sm" aria-hidden="true"><svg viewBox="0 0 40 40"><path d="M10 21 l7 7 l13 -15"/></svg></div>목록에 저장했어요</div>` : ''}
+      <h1>${P.full}에 올려 주세요</h1>
+      <p class="lead">아래 내용을 하나씩 복사해서 ${P.center}의 상품 등록 화면에 붙여 넣으면 돼요.</p>
+      <div class="card">
+        ${row('상품명', it.title, 'title')}
+        ${row('판매가', won(it[P.price]), P.price)}
+        ${it.tags ? row('검색 태그', it.tags, 'tags') : ''}
+        <a class="btn out" href="${P.url}" target="_blank" rel="noopener">${P.center} 열기</a>
+        <p class="small">사진은 직접 찍었거나 허락받은 것만 올려 주세요.</p>
+      </div>
+      <div class="card">
+        <label class="check"><input id="f-up-${key}" type="checkbox" data-act="upload-check" ${st.done ? 'checked' : ''}>${P.label}에 올렸어요</label>
+        ${st.done ? `<span class="small">${esc(st.date)}에 올렸다고 표시했어요.</span>` : '<span class="small">다 올린 다음에 눌러 주세요. 목록에 표시돼요.</span>'}
+      </div>
       <div class="actions">
-        <button class="btn pri" data-act="new">다른 상품 확인하기</button>
-        <button class="btn sec" data-act="go" data-to="list">저장한 목록 보기</button>
-      </div>`,
+        ${last ? '<button class="btn pri" data-act="go" data-to="list">다 했어요</button>'
+               : `<button class="btn pri" data-act="upload-next">다음: ${PLATS[PLAT_ORDER[n]].label}에 올리기</button>`}
+        <button class="btn sec" data-act="go" data-to="list">나중에 올릴게요</button>
+      </div>`;
+    },
 
     list: () => `
       <div class="progress"><div class="row"><span>올린 상품 목록</span><button class="link" data-act="home">처음으로</button></div></div>
       <h1>저장한 상품 ${items.length}개</h1>
+      ${pending() ? `<p class="note">아직 판매처에 다 올리지 않은 상품이 ${pending()}개 있어요.</p>` : ''}
       <div class="card" style="gap:0">
         ${items.length ? items.map((it, i) => `<div class="item">
           <div class="top"><strong>${esc(it.title)}</strong>${badge(it.level, true)}</div>
-          <span class="small num">예상 마진 네이버 ${won(it.naverLeft)} · 쿠팡 ${won(it.coupangLeft)} · ${esc(it.date)}</span>
+          <span class="small num">예상 마진 네이버 ${won(it.naverLeft)} · 쿠팡 ${won(it.coupangLeft)} · ${esc(it.date)} 저장</span>
+          <span class="chips">${PLAT_ORDER.map(k => it[k]?.done
+            ? `<button class="chip ok" data-act="open-upload" data-id="${esc(it.id)}" data-plat="${k}">✓ ${PLATS[k].label} 올림 ${esc(it[k].date)}</button>`
+            : `<button class="chip" data-act="open-upload" data-id="${esc(it.id)}" data-plat="${k}">${PLATS[k].label}에 올리기</button>`).join('')}</span>
           <button class="link" style="align-self:flex-start" data-act="del" data-i="${i}">목록에서 지우기</button>
         </div>`).join('') : '<p class="empty">아직 저장한 상품이 없어요.</p>'}
       </div>
@@ -262,6 +295,19 @@ import { judge, mergeLevel, LEVEL_TEXT, profit, recommendPrice, won, buildPrompt
         images: (Array.isArray(d.images) ? d.images : []).filter(u => /^https:\/\//.test(u)).slice(0, 8) };
       return true;
     } catch { toast('담아 온 정보를 읽지 못했어요. 직접 넣어 주세요.'); return false; }
+  }
+  const today = () => new Date().toLocaleDateString('ko-KR');
+  const pending = () => items.filter(it => PLAT_ORDER.some(k => !it[k]?.done)).length;
+  // 복사: 안 되면 글을 보여 주고 직접 복사하게 함
+  async function copyText(text, okMsg, fallbackId) {
+    try { await navigator.clipboard.writeText(text); toast(okMsg); return; } catch { /* 아래로 */ }
+    let ta = fallbackId && document.getElementById(fallbackId);
+    const temp = !ta;
+    if (temp) { ta = document.createElement('textarea'); ta.style.cssText = 'position:fixed;opacity:0'; document.body.append(ta); }
+    ta.hidden = false; ta.value = text; ta.focus(); ta.select();
+    let ok = false; try { ok = document.execCommand('copy'); } catch { /* 무시 */ }
+    if (temp) ta.remove();
+    toast(ok ? okMsg : (temp ? '자동 복사가 안 됐어요. 글자를 길게 눌러 복사해 주세요.' : '자동 복사가 안 됐어요. 아래 글을 길게 눌러 복사해 주세요.'));
   }
   function marginCards() {
     return platforms().map(p => {
@@ -315,16 +361,7 @@ import { judge, mergeLevel, LEVEL_TEXT, profit, recommendPrice, won, buildPrompt
     },
     confirm: el => { S.confirmed = el.checked; render(); },
     'pick-price': el => { S.product.priceCny = el.dataset.v; render(); },
-    copy: async () => {
-      const text = buildPrompt(S.product, verdictNow(), platforms());
-      try { await navigator.clipboard.writeText(text); toast('질문을 복사했어요. ChatGPT에 붙여 넣으세요.'); }
-      catch {
-        const ta = document.getElementById('copy-fallback');
-        ta.hidden = false; ta.value = text; ta.focus(); ta.select();
-        let ok = false; try { ok = document.execCommand('copy'); } catch { /* 무시 */ }
-        toast(ok ? '질문을 복사했어요. ChatGPT에 붙여 넣으세요.' : '자동 복사가 안 됐어요. 아래 글을 길게 눌러 복사해 주세요.');
-      }
-    },
+    copy: () => copyText(buildPrompt(S.product, verdictNow(), platforms()), '질문을 복사했어요. ChatGPT에 붙여 넣으세요.', 'copy-fallback'),
     'read-gpt': () => {
       const g = parseAnswer(S.gpt);
       if (g.ok) { S.title = g.title; S.tags = g.tags.join(', '); }
@@ -334,14 +371,29 @@ import { judge, mergeLevel, LEVEL_TEXT, profit, recommendPrice, won, buildPrompt
       const v = verdictNow(); const ps = platforms();
       items.unshift({ title: S.title || S.product.name, level: v.level, link: S.product.link, tags: S.tags,
         naverPrice: ps[0].price, naverLeft: ps[0].left, coupangPrice: ps[1].price, coupangLeft: ps[1].left,
-        date: new Date().toLocaleDateString('ko-KR'), image: S.product.images?.[0] || '' });
+        date: today(), image: S.product.images?.[0] || '', id: String(Date.now()),
+        naver: { done: false }, coupang: { done: false } });
       store.set('gh.items', items);
-      go('saved');
+      S.upload = { id: items[0].id, plat: 'naver', justSaved: true };
+      go('upload');
     },
     del: el => {
       const i = Number(el.dataset.i); const [gone] = items.splice(i, 1);
       store.set('gh.items', items); render();
       toast('목록에서 지웠어요.', () => { items.splice(i, 0, gone); store.set('gh.items', items); render(); });
+    },
+    'open-upload': el => { S.upload = { id: el.dataset.id, plat: el.dataset.plat, single: true }; go('upload'); },
+    'upload-next': () => { S.upload = { ...S.upload, plat: PLAT_ORDER[PLAT_ORDER.indexOf(S.upload.plat) + 1], justSaved: false }; go('upload'); },
+    'upload-check': el => {
+      const it = items.find(x => x.id === S.upload.id); if (!it) return;
+      it[S.upload.plat] = el.checked ? { done: true, date: today() } : { done: false };
+      store.set('gh.items', items); render();
+      if (el.checked) toast(`${PLATS[S.upload.plat].label}에 올렸다고 표시했어요.`);
+    },
+    'copy-val': el => {
+      const it = items.find(x => x.id === S.upload.id); const w = el.dataset.what;
+      const v = w.endsWith('Price') ? String(Math.round(it[w])) : it[w];
+      copyText(v, '복사했어요. 판매자센터에 붙여 넣으세요.');
     },
     'reset-settings': () => { settings = { ...DEFAULTS }; store.set('gh.settings', settings); render(); toast('처음 값으로 되돌렸어요.'); },
   };
@@ -353,6 +405,7 @@ import { judge, mergeLevel, LEVEL_TEXT, profit, recommendPrice, won, buildPrompt
   });
   $app.addEventListener('change', e => {
     if (e.target.dataset.act === 'confirm') actions.confirm(e.target);
+    if (e.target.dataset.act === 'upload-check') actions['upload-check'](e.target);
     if (e.target.dataset.photo && e.target.files?.[0]) readPhoto(e.target.files[0]);
   });
   $app.addEventListener('input', e => {
@@ -383,7 +436,7 @@ import { judge, mergeLevel, LEVEL_TEXT, profit, recommendPrice, won, buildPrompt
       return;
     }
     settings = { ...DEFAULTS, ...store.get('gh.settings', {}) };
-    items = store.get('gh.items', []);
+    items = store.get('gh.items', []).map((it, i) => ({ id: it.id || `old-${i}-${it.date}`, naver: { done: false }, coupang: { done: false }, ...it }));
     if (!takeImport() && saved && saved.screen) S = { ...blank(), ...saved };
     render();
     addEventListener('hashchange', () => { if (takeImport()) { lastScreen = null; render(); } });

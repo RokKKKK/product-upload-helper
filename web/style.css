@@ -130,3 +130,14 @@ details summary { cursor: pointer; min-height: 44px; display: flex; align-items:
 .chip { font: inherit; font-size: 18px; min-height: 48px; padding: 0 16px; border-radius: 999px; border: 1.5px solid var(--line); background: #fff; color: var(--ink); cursor: pointer; font-variant-numeric: tabular-nums; }
 .chip[aria-pressed=true] { background: var(--acc-soft); border-color: var(--acc); color: var(--acc-press); font-weight: 700; }
 input[type=file] { font: inherit; font-size: 17px; min-height: 56px; padding: 12px; border: 1.5px dashed var(--line); border-radius: var(--r-in); background: #fff; }
+
+/* 판매처에 올리기 */
+.copyrow { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "l b" "v b"; column-gap: var(--s3); align-items: center; padding: var(--s2) 0; border-bottom: 1px solid var(--track); }
+.copyrow .small { grid-area: l; }
+.copyrow strong { grid-area: v; font-size: 19px; }
+.copyrow .chip { grid-area: b; }
+a.btn { text-decoration: none; }
+.chip.ok { background: var(--grn-bg); border-color: var(--grn-line); color: var(--grn); font-weight: 600; }
+.saved-line { display: flex; align-items: center; gap: var(--s3); font-weight: 700; color: var(--grn); }
+.done-mark.sm { width: 44px; height: 44px; flex: none; }
+.done-mark.sm svg { width: 26px; height: 26px; }
