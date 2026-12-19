@@ -125,3 +125,19 @@ test('ChatGPT 새 창 주소와 사진 다듬기 문장', async () => {
   const p = buildImagePrompt('도시락통');
   assert.ok(p.includes('절대 바꾸거나') && p.includes('로고'));
 });
+
+test('주문 기록: 단계 이동, 기간, 합계, 개인정보 칸 없음', async () => {
+  const m = await import('../web/orders.js');
+  const now = new Date(2026, 11, 19, 15).getTime();
+  const item = { id: 'a', title: '도시락통', naverLeft: 4200, coupangLeft: 2900, link: 'https://item.taobao.com/item.htm?id=1' };
+  const o = m.makeOrder({ item, plat: 'coupang', no: ' 123 ', qty: '2', price: 17000, memo: '파랑' }, now);
+  assert.equal(o.status, 'paid'); assert.equal(o.left, 2900); assert.equal(o.qty, 2); assert.equal(o.no, '123');
+  assert.ok(!('name' in o) && !('phone' in o) && !('customs' in o));
+  assert.equal(m.nextStatus('paid'), 'bought'); assert.equal(m.nextStatus('done'), null); assert.equal(m.nextStatus('cancel'), null);
+  const old = { ...o, id: 'x', ts: now - 10 * 86400000 };
+  const cancel = { ...o, id: 'y', status: 'cancel' };
+  assert.equal(m.inPeriod(old, 7, now), false); assert.equal(m.inPeriod(old, null, now), true); assert.equal(m.inPeriod(o, 0, now), true);
+  const st = m.orderStats([o, old, cancel], 7, now);
+  assert.equal(st.count, 2); assert.equal(st.by.paid, 1); assert.equal(st.by.cancel, 1);
+  assert.equal(st.profit, 5800); assert.equal(st.sales, 34000);
+});

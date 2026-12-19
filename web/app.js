@@ -3,11 +3,13 @@ import { judge, mergeLevel, LEVEL_TEXT, profit, recommendPrice, won, buildPrompt
 import { detailHtml, detailCanvas } from './detail.js';
 import { xlsx, zip } from './xlsx.js';
 import { photos as photoDb, dataUrlBytes } from './photodb.js';
+import { ORDER_STEPS, ORDER_CANCEL, ORDER_LABEL, nextStatus, nextLabel, inPeriod, orderStats, makeOrder } from './orders.js';
 import { naverRow, naverSheet, checkNaverItem, checkNaverSettings, suggestCategories, cleanCode, price10, photoNames } from './naver-excel.js';
 
 {
   const $app = document.getElementById('app');
   const $toast = document.getElementById('toast');
+  const $side = document.getElementById('side');
   const ICON = { red: '⛔', yellow: '⚠️', green: '✅' };
   const STEPS = ['info', 'questions', 'verdict', 'margin', 'title', 'detail', 'done'];
   const STEP_NAME = { info: '상품 정보', questions: '상품 확인', verdict: '팔아도 되는지 확인', margin: '하나 팔면 얼마 남는지', title: '검색에 잘 나오게', detail: '상세페이지 만들기', done: '저장' };
@@ -29,11 +31,13 @@ import { naverRow, naverSheet, checkNaverItem, checkNaverSettings, suggestCatego
     product: { link: '', name: '', priceCny: '', chinaShipCny: '', memo: '', images: [], detailImages: [], photo: '' },
     detail: { intro: '', features: [{}, {}, {}], specsText: '', caution: '', shipping: '' }, photos: [],
     priceChoices: [], imported: false,
-    filter: 'all', q: '', xl: null, answers: {}, confirmed: false, prices: {}, gpt: '', title: '', tags: '', error: '',
+    filter: 'all', q: '', xl: null, of: 'paid', op: 7, oq: '', onew: null, answers: {}, confirmed: false, prices: {}, gpt: '', title: '', tags: '', error: '',
   });
   let S = blank();
   let settings = {};
   let items = [];
+  let orders = [];
+  const thumbs = {}; // 상품 번호 → 첫 사진 (보관함에서 읽어 둠)
   let lastScreen = null;
 
   const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -69,20 +73,43 @@ import { naverRow, naverSheet, checkNaverItem, checkNaverSettings, suggestCatego
   // ── 화면들 ──
   const screens = {
     start: () => {
-      const n = counts();
+      const n = counts(); const t = today();
+      const st3 = orderStats(orders, 2); const month = orderStats(orders.filter(o => new Date(o.ts).getMonth() === new Date().getMonth() && new Date(o.ts).getFullYear() === new Date().getFullYear()));
+      const upToday = items.filter(it => PLAT_ORDER.some(k => it[k]?.done && it[k].date === t)).length;
+      const ordToday = orderStats(orders, 0).count;
+      const doing = STEPS.includes(S.resume) && (S.product.name || S.title);
       return `
-      <div class="home-top"><span class="brand">상품 등록 도우미</span><button class="link" data-act="go" data-to="settings">설정</button></div>
-      <h1>오늘은 어떤 상품을 올릴까요?</h1>
-      <button class="btn pri big" data-act="new">새 상품 확인하기<small>타오바오에서 "상품 담기"를 누르거나, 여기서 직접 넣어요</small></button>
-      <div class="tiles">
-        <button class="tile" data-act="list-filter" data-f="todo"><span class="num">${n.todo}</span>올릴 상품</button>
-        <button class="tile" data-act="list-filter" data-f="naver"><span class="num">${n.naver}</span>네이버에 올림</button>
-        <button class="tile" data-act="list-filter" data-f="coupang"><span class="num">${n.coupang}</span>쿠팡에 올림</button>
+      <header class="page-head"><div><h1>대시보드</h1><p class="small">${esc(new Date().toLocaleDateString('ko-KR', { month: 'long', day: 'numeric', weekday: 'long' }))}</p></div>
+        <button class="btn pri" data-act="new">${ICONS.plus}새 상품 확인하기</button></header>
+      ${doing ? `<div class="banner"><span>만들던 상품이 있어요: <strong>${esc(S.title || S.product.name)}</strong></span><button class="btn out sm" data-act="resume">이어서 하기</button></div>` : ''}
+      <div class="dash-grid">
+        <section class="card"><h2>오늘</h2>
+          <div class="stats">
+            ${stat(items.filter(it => it.date === t).length, '저장한 상품', 'go', 'list')}
+            ${stat(upToday, '올린 상품', 'list-filter', '', 'data-f="naver"')}
+            ${stat(ordToday, '들어온 주문', 'orders-filter', '', 'data-f="paid"')}
+          </div></section>
+        <section class="card"><div class="head-row"><h2>주문 <span class="small">최근 3일</span></h2><button class="link" data-act="go" data-to="orders">주문관리 ›</button></div>
+          <div class="stats">${ORDER_STEPS.map(s2 => stat(st3.by[s2.key], s2.label, 'orders-filter', '', `data-f="${s2.key}"`, s2.key === 'paid' && st3.by.paid)).join('')}</div></section>
       </div>
-      ${items.length ? `<div class="card" style="gap:0"><div class="head-row"><h2>최근 상품</h2><button class="link" data-act="list-filter" data-f="all">전체 보기 (${items.length})</button></div>
-        ${items.slice(0, 3).map(itemRow).join('')}</div>` : ''}
-      ${items.length ? `<button class="btn out" data-act="excel">네이버에 여러 개 한 번에 올리기 (엑셀)</button>` : ''}
-      <button class="btn sec" data-act="soon">잘 팔리는 상품부터 찾기 (준비 중)</button>`;
+      <div class="dash-grid">
+        <section class="card"><h2>상품</h2>
+          <div class="stats">
+            ${stat(n.todo, '올릴 것 남음', 'list-filter', '', 'data-f="todo"')}
+            ${stat(n.naver, '네이버에 올림', 'list-filter', '', 'data-f="naver"')}
+            ${stat(n.coupang, '쿠팡에 올림', 'list-filter', '', 'data-f="coupang"')}
+          </div></section>
+        <section class="card"><h2>이번 달</h2>
+          <div class="stats">
+            ${stat(month.count - month.by.cancel, '주문', 'go', 'orders')}
+            <div class="stat"><span class="num big-num">${won(month.sales)}</span><span>판매 금액</span></div>
+            <div class="stat"><span class="num big-num">${won(month.profit)}</span><span>예상 이익</span></div>
+          </div></section>
+      </div>
+      <section class="card"><div class="head-row"><h2>최근 저장한 상품</h2>${items.length ? `<button class="link" data-act="list-filter" data-f="all">전체 보기 (${items.length}) ›</button>` : ''}</div>
+        ${items.length ? `<div class="pgrid">${items.slice(0, 4).map(itemCard).join('')}</div>` : '<p class="empty">아직 저장한 상품이 없어요. "새 상품 확인하기"부터 눌러 주세요.</p>'}
+      </section>
+      <p class="small">주문은 아직 자동으로 들어오지 않아요. 네이버·쿠팡 앱에서 주문 알림을 받으면 주문관리에 적어 주세요.</p>`;
     },
 
     info: () => `${progress()}
@@ -299,14 +326,61 @@ import { naverRow, naverSheet, checkNaverItem, checkNaverSettings, suggestCatego
     list: () => {
       const shown = filtered();
       const tabs = [['all', '전체'], ['todo', '올릴 것 남음'], ['naver', '네이버 올림'], ['coupang', '쿠팡 올림']];
+      const c = counts();
+      const cnt = { all: items.length, todo: c.todo, naver: c.naver, coupang: c.coupang };
       return `
-      <div class="progress"><div class="row"><span>상품 관리</span><button class="link" data-act="home">처음으로</button></div></div>
-      <h1>저장한 상품 ${items.length}개</h1>
-      <div class="tabs" role="tablist">${tabs.map(([f, t]) => `<button role="tab" aria-selected="${S.filter === f}" data-act="list-filter" data-f="${f}">${t}</button>`).join('')}</div>
-      <input id="f-q" type="text" data-q="1" value="${esc(S.q)}" placeholder="상품 이름으로 찾기" aria-label="상품 이름으로 찾기">
-      <div class="card" style="gap:0" id="list-body">${listBody(shown)}</div>
-      <div class="actions"><button class="btn pri" data-act="new">새 상품 확인하기</button>
-        ${items.length ? '<button class="btn out" data-act="excel">네이버에 여러 개 한 번에 올리기 (엑셀)</button>' : ''}</div>`;
+      <header class="page-head"><div><h1>상품관리</h1><p class="small">저장한 상품 ${items.length}개</p></div>
+        <div class="head-btns">${items.length ? '<button class="btn out" data-act="excel">네이버 엑셀로 한 번에 올리기</button>' : ''}
+        <button class="btn pri" data-act="new">${ICONS.plus}새 상품 확인하기</button></div></header>
+      <div class="toolbar">
+        <div class="tabs" role="tablist">${tabs.map(([f, t]) => `<button role="tab" aria-selected="${S.filter === f}" data-act="list-filter" data-f="${f}">${t} <span class="num">${cnt[f]}</span></button>`).join('')}</div>
+        <input id="f-q" type="search" data-q="1" value="${esc(S.q)}" placeholder="상품 이름으로 찾기" aria-label="상품 이름으로 찾기">
+      </div>
+      <div id="list-body">${listBody(shown)}</div>`;
+    },
+
+    orders: () => {
+      const per = [[0, '오늘'], [2, '최근 3일'], [7, '최근 일주일'], [30, '최근 한 달'], [null, '전체']];
+      const inP = orders.filter(o => inPeriod(o, S.op));
+      const st = orderStats(inP);
+      const shown = inP.filter(o => o.status === S.of && (!S.oq || `${o.title} ${o.no}`.toLowerCase().includes(S.oq.toLowerCase())));
+      return `
+      <header class="page-head"><div><h1>주문관리</h1><p class="small">주문을 적어 두고, 타오바오 주문부터 배송 끝까지 표시해요.</p></div>
+        <button class="btn pri" data-act="order-new">${ICONS.plus}주문 적기</button></header>
+      <div class="banner"><span>주문은 아직 자동으로 들어오지 않아요. 네이버·쿠팡 앱 알림을 받으면 "주문 적기"를 눌러 주세요.</span>
+        <span class="head-btns"><a class="btn out sm" href="https://sell.smartstore.naver.com/" target="_blank" rel="noopener">네이버 주문 보기</a>
+        <a class="btn out sm" href="https://wing.coupang.com/" target="_blank" rel="noopener">쿠팡 주문 보기</a></span></div>
+      <div class="toolbar">
+        <div class="seg" role="group" aria-label="기간">${per.map(([d, t]) => `<button aria-pressed="${S.op === d}" data-act="orders-period" data-d="${d === null ? 'all' : d}">${t}</button>`).join('')}</div>
+        <input id="f-oq" type="search" data-oq="1" value="${esc(S.oq)}" placeholder="상품 이름·주문번호로 찾기" aria-label="주문 찾기">
+      </div>
+      <div class="tabs" role="tablist">${[...ORDER_STEPS, ORDER_CANCEL].map(s2 => `<button role="tab" aria-selected="${S.of === s2.key}" data-act="orders-filter" data-f="${s2.key}">${s2.label} <span class="num">${st.by[s2.key]}</span></button>`).join('')}</div>
+      <section class="card" style="gap:0" id="orders-body">${ordersBody(shown)}</section>
+      <p class="small num">이 기간 예상 이익 ${won(st.profit)} (취소 제외) · 구매자 이름·전화번호·통관번호는 여기에 적지 않아요. 판매자센터에서 확인해요.</p>`;
+    },
+
+    'order-new': () => {
+      const f = S.onew; const it = items.find(x => x.id === f.itemId);
+      const price = f.price !== '' ? f.price : it ? Math.round(it[PLATS[f.plat].price]) : '';
+      return `
+      <div class="progress"><div class="row"><span>주문 적기</span><button class="link" data-act="go" data-to="orders">주문관리로</button></div></div>
+      <h1>어떤 상품이 팔렸나요?</h1>
+      <div class="card">
+        <label class="field">상품
+          <select id="o-item" data-of="itemId">${items.length ? '' : '<option value="">저장한 상품이 없어요</option>'}
+            ${items.map(x => `<option value="${esc(x.id)}" ${x.id === f.itemId ? 'selected' : ''}>${esc(x.title)}</option>`).join('')}</select></label>
+        <div class="field"><span>판매처</span>
+          <div class="seg" role="group" aria-label="판매처">${PLAT_ORDER.map(k => `<button aria-pressed="${f.plat === k}" data-act="onew-plat" data-plat="${k}">${PLATS[k].label}</button>`).join('')}</div></div>
+        <label class="field">수량<span class="unit"><input id="o-qty" type="number" min="1" data-of="qty" value="${esc(f.qty)}"><span>개</span></span></label>
+        <label class="field">판매가 (하나에)<span class="unit"><input id="o-price" type="text" inputmode="numeric" class="num" data-of="price" value="${esc(price)}"><span>원</span></span></label>
+        <label class="field">주문번호 <span class="small">있으면 적어 두세요. 나중에 찾기 쉬워요.</span><input id="o-no" type="text" data-of="no" value="${esc(f.no)}"></label>
+        <label class="field">메모 <span class="small">색상·옵션 같은 것만 적어 주세요. 구매자 개인정보는 적지 마세요.</span><input id="o-memo" type="text" data-of="memo" value="${esc(f.memo)}"></label>
+      </div>
+      ${S.error ? `<p class="err" role="alert">${esc(S.error)}</p>` : ''}
+      <div class="actions">
+        <button class="btn pri" data-act="order-save">주문 저장하기</button>
+        <button class="btn sec" data-act="go" data-to="orders">그만두기</button>
+      </div>`;
     },
 
     excel: () => {
@@ -327,9 +401,7 @@ import { naverRow, naverSheet, checkNaverItem, checkNaverSettings, suggestCatego
       ];
       const bad = new Set(setp.map(x => x.key));
       return `
-      <div class="progress"><div class="row"><span>네이버 엑셀 등록</span><button class="link" data-act="home">처음으로</button></div></div>
-      <h1>네이버에 여러 상품을 한 번에 올려요</h1>
-      <p class="lead">엑셀 파일과 사진 묶음을 받아서, 네이버 판매자센터의 "상품 일괄등록"에 올리면 돼요.</p>
+      <header class="page-head"><div><h1>네이버 엑셀 등록</h1><p class="small">엑셀 파일과 사진 묶음을 받아서, 네이버 판매자센터의 "상품 일괄등록"에 올리면 돼요.</p></div></header>
 
       <div class="card">
         <div class="head-row"><h2>1. 처음 한 번만 넣는 정보</h2>${setp.length ? '' : '<span class="badge green sm">✅ 다 넣었어요</span>'}</div>
@@ -372,7 +444,6 @@ import { naverRow, naverSheet, checkNaverItem, checkNaverSettings, suggestCatego
     },
 
     settings: () => `
-      <div class="progress"><div class="row"><span>설정</span><button class="link" data-act="home">처음으로</button></div></div>
       <h1>수수료·배송비 설정</h1>
       <p class="lead">처음 값은 예시예요. 실제 값으로 바꿔 주세요.</p>
       <div class="card">
@@ -429,16 +500,72 @@ import { naverRow, naverSheet, checkNaverItem, checkNaverSettings, suggestCatego
     const ok = f === 'all' || (f === 'todo' ? PLAT_ORDER.some(k => !it[k]?.done) : it[f]?.done);
     return ok && (!S.q || String(it.title).toLowerCase().includes(S.q.toLowerCase()));
   });
-  const listBody = shown => (shown.length ? shown.map(itemRow).join('')
-    : `<p class="empty">${items.length ? '조건에 맞는 상품이 없어요.' : '아직 저장한 상품이 없어요.'}</p>`);
-  const itemRow = it => `<div class="item">
-    <div class="top"><strong>${esc(it.title)}</strong>${badge(it.level, true)}</div>
-    <span class="small num">예상 마진 네이버 ${won(it.naverLeft)} · 쿠팡 ${won(it.coupangLeft)} · ${esc(it.date)} 저장</span>
-    <span class="chips">${PLAT_ORDER.map(k => it[k]?.done
-      ? `<button class="chip ok" data-act="open-upload" data-id="${esc(it.id)}" data-plat="${k}">✓ ${PLATS[k].label} 올림 ${esc(it[k].date)}</button>`
-      : `<button class="chip" data-act="open-upload" data-id="${esc(it.id)}" data-plat="${k}">${PLATS[k].label}에 올리기</button>`).join('')}</span>
-    ${S.screen === 'list' ? `<button class="link" style="align-self:flex-start" data-act="del" data-id="${esc(it.id)}">목록에서 지우기</button>` : ''}
-  </div>`;
+  const listBody = shown => (shown.length ? `<div class="pgrid">${shown.map(itemCard).join('')}</div>`
+    : `<p class="empty card">${items.length ? '조건에 맞는 상품이 없어요.' : '아직 저장한 상품이 없어요. "새 상품 확인하기"부터 눌러 주세요.'}</p>`);
+  const itemRow = it => itemCard(it);
+  const itemCard = it => {
+    const src = thumbs[it.id] || it.image;
+    return `<article class="pcard">
+    <div class="pimg">${src ? `<img src="${esc(src)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : `<span aria-hidden="true">${ICONS.box}</span>`}
+      <span class="pbadge">${badge(it.level, true)}</span></div>
+    <div class="pbody">
+      <strong class="ptitle">${esc(it.title)}</strong>
+      <div class="pmoney num"><span></span><span>판매가</span><span>남는 돈</span>
+        ${PLAT_ORDER.map(k => `<span>${PLATS[k].label}</span><span>${won(it[PLATS[k].price])}</span><strong>${won(it[k + 'Left'])}</strong>`).join('')}</div>
+      <span class="chips">${PLAT_ORDER.map(k => it[k]?.done
+        ? `<button class="chip ok" data-act="open-upload" data-id="${esc(it.id)}" data-plat="${k}">✓ ${PLATS[k].label}</button>`
+        : `<button class="chip" data-act="open-upload" data-id="${esc(it.id)}" data-plat="${k}">${PLATS[k].label} 올리기</button>`).join('')}</span>
+      <div class="prow"><span class="small">${esc(it.date)} 저장</span>
+        <span><button class="link" data-act="order-new" data-id="${esc(it.id)}">주문 적기</button>
+        ${S.screen === 'list' ? `<button class="link" data-act="del" data-id="${esc(it.id)}">지우기</button>` : ''}</span></div>
+    </div></article>`;
+  };
+  async function loadThumbs() {
+    const need = items.filter(it => !(it.id in thumbs) && it.photoCount !== 0).slice(0, 60);
+    if (!need.length) return;
+    await Promise.all(need.map(async it => { thumbs[it.id] = (await photoDb.get(it.id))[0] || ''; }));
+    if (['start', 'list'].includes(S.screen)) render();
+  }
+  const ordersBody = shown => (shown.length ? shown.map(o => {
+    const nx = nextStatus(o.status);
+    return `<div class="orow">
+      <div class="otop"><strong>${esc(o.title || '상품 이름 없음')}</strong><span class="badge sm ${o.status === 'cancel' ? 'red' : o.status === 'done' ? 'green' : 'yellow'}">${ORDER_LABEL[o.status]}</span></div>
+      <span class="small num">${PLATS[o.plat].label} · ${esc(new Date(o.ts).toLocaleDateString('ko-KR'))}${o.no ? ` · 주문번호 ${esc(o.no)}` : ''}</span>
+      <span class="num">${o.qty}개 · ${won(o.price * o.qty)} <span class="small">(예상 이익 ${won(o.left * o.qty)})</span></span>
+      ${o.memo ? `<span class="small">메모: ${esc(o.memo)}</span>` : ''}
+      ${o.status === 'shipping' || o.track ? `<label class="field small-field">송장번호<input id="t-${esc(o.id)}" type="text" data-track="${esc(o.id)}" value="${esc(o.track)}" placeholder="배송이 시작되면 적어 두세요"></label>` : ''}
+      <div class="obtns">
+        ${nx ? `<button class="btn out sm" data-act="order-next" data-id="${esc(o.id)}">${nextLabel(o.status)}</button>` : ''}
+        ${o.status === 'paid' && o.link ? `<a class="btn sec sm" href="${esc(o.link)}" target="_blank" rel="noopener">타오바오 상품 열기</a>` : ''}
+        ${o.status !== 'cancel' && o.status !== 'done' ? `<button class="link" data-act="order-cancel" data-id="${esc(o.id)}">취소·반품</button>` : ''}
+        <button class="link" data-act="order-del" data-id="${esc(o.id)}">지우기</button>
+      </div></div>`;
+  }).join('') : '<p class="empty">이 칸에 해당하는 주문이 없어요.</p>');
+  const stat = (n, label, act, to, extra = '', hot = false) => `<button class="stat${hot ? ' hot' : ''}" data-act="${act}" ${to ? `data-to="${to}"` : ''} ${extra}><span class="num big-num">${n}</span><span>${label}</span></button>`;
+  const saveOrders = () => store.set('gh.orders', orders);
+  const ICONS = {
+    plus: '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
+    home: '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></svg>',
+    search: '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M16 16l4 4"/></svg>',
+    box: '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7l8-4 8 4v10l-8 4-8-4z"/><path d="M4 7l8 4 8-4M12 11v10"/></svg>',
+    sheet: '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>',
+    cart: '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h2l2 11h11l2-8H7"/><circle cx="9" cy="19" r="1.5"/><circle cx="17" cy="19" r="1.5"/></svg>',
+    gear: '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/></svg>',
+  };
+  const NAV = [
+    ['start', '대시보드', 'home'], ['new', '새 상품 확인', 'search'], ['list', '상품관리', 'box'],
+    ['excel', '네이버 엑셀 등록', 'sheet'], ['orders', '주문관리', 'cart'], ['settings', '설정', 'gear'],
+  ];
+  const navOf = sc => (STEPS.includes(sc) ? 'new' : sc === 'upload' ? 'list' : sc === 'order-new' ? 'orders' : sc);
+  function renderSide() {
+    const cur = navOf(S.screen); const newOrders = orders.filter(o => o.status === 'paid').length;
+    const todo = counts().todo;
+    $side.innerHTML = `<div class="side-brand"><span class="logo" aria-hidden="true">${ICONS.box}</span><span>상품 등록 도우미</span></div>
+      <ul>${NAV.map(([k, t, ic]) => `<li><button class="nav${cur === k ? ' on' : ''}" ${cur === k ? 'aria-current="page"' : ''} data-act="nav" data-to="${k}">${ICONS[ic]}<span>${t}</span>
+        ${k === 'orders' && newOrders ? `<span class="pill">${newOrders}</span>` : k === 'list' && todo ? `<span class="pill soft">${todo}</span>` : ''}</button></li>`).join('')}</ul>
+      <p class="side-note">자동 판정은 참고용이고, 최종 확인은 직접 해야 해요.</p>`;
+  }
+
   const detailData = () => ({
     title: S.title || S.product.name, intro: S.detail.intro, features: S.detail.features,
     specs: String(S.detail.specsText || '').split('\n').map(l => l.split(/\s*[:：]\s*/)).filter(x => x[0] && x[1]).map(([k, ...v]) => ({ k: k.trim(), v: v.join(':').trim() })),
@@ -535,7 +662,10 @@ import { naverRow, naverSheet, checkNaverItem, checkNaverSettings, suggestCatego
   // ── 그리기 ──
   function render() {
     const changed = lastScreen !== S.screen;
+    if (STEPS.includes(S.screen)) S.resume = S.screen;
+    $app.className = ['start', 'list', 'orders', 'excel'].includes(S.screen) ? 'dash' : '';
     $app.innerHTML = `<section class="screen"${changed ? '' : ' style="animation:none"'}>${screens[S.screen]()}</section>`;
+    renderSide();
     if (changed) { window.scrollTo(0, 0); lastScreen = S.screen; }
     window.claude?.hot?.snapshot?.(() => S);
   }
@@ -552,6 +682,45 @@ import { naverRow, naverSheet, checkNaverItem, checkNaverSettings, suggestCatego
   const actions = {
     home: () => { store.set('gh.settings', settings); go('start'); },
     go: el => go(el.dataset.to),
+    nav: el => {
+      const to = el.dataset.to;
+      if (to === 'new') return STEPS.includes(S.resume) && (S.product.name || S.title) && !STEPS.includes(S.screen) ? go(S.resume) : STEPS.includes(S.screen) ? null : actions.new();
+      if (to === 'excel') return openExcel();
+      if (to === 'list') { S.filter = 'all'; loadThumbs(); }
+      go(to);
+    },
+    resume: () => go(S.resume),
+    'orders-filter': el => { S.of = el.dataset.f; go('orders'); },
+    'orders-period': el => { S.op = el.dataset.d === 'all' ? null : Number(el.dataset.d); render(); },
+    'order-new': el => {
+      const id = el.dataset.id || items[0]?.id || '';
+      S.onew = { itemId: id, plat: 'naver', qty: 1, price: '', no: '', memo: '' }; go('order-new');
+    },
+    'onew-plat': el => { S.onew.plat = el.dataset.plat; S.onew.price = ''; render(); },
+    'order-save': () => {
+      const f = S.onew; const it = items.find(x => x.id === f.itemId);
+      if (!it) { S.error = '상품을 골라 주세요. 저장한 상품이 없으면 "새 상품 확인"부터 해 주세요.'; return render(); }
+      const price = f.price !== '' ? Number(String(f.price).replace(/[^\d]/g, '')) : Math.round(it[PLATS[f.plat].price]);
+      if (!(price > 0)) { S.error = '판매가가 비어 있어요. 숫자로 넣어 주세요.'; return render(); }
+      orders.unshift(makeOrder({ item: it, plat: f.plat, no: f.no, qty: f.qty, price, memo: f.memo }));
+      saveOrders(); S.of = 'paid'; S.op = 7; go('orders');
+      toast('주문을 저장했어요. 타오바오에서 주문하면 "타오바오에 주문했어요"를 눌러 주세요.');
+    },
+    'order-next': el => {
+      const o = orders.find(x => x.id === el.dataset.id); const before = o.status;
+      o.status = nextStatus(o.status); saveOrders(); render();
+      toast(`"${ORDER_LABEL[o.status]}"으로 옮겼어요.`, () => { o.status = before; saveOrders(); render(); });
+    },
+    'order-cancel': el => {
+      const o = orders.find(x => x.id === el.dataset.id); const before = o.status;
+      o.status = 'cancel'; saveOrders(); render();
+      toast('취소·반품으로 옮겼어요.', () => { o.status = before; saveOrders(); render(); });
+    },
+    'order-del': el => {
+      const i = orders.findIndex(x => x.id === el.dataset.id); const [gone] = orders.splice(i, 1);
+      saveOrders(); render();
+      toast('주문을 지웠어요.', () => { orders.splice(i, 0, gone); saveOrders(); render(); });
+    },
     soon: () => toast('이 기능은 아직 준비하고 있어요. "타오바오 상품부터"를 눌러 주세요.'),
     new: () => { S = blank(); go('info'); },
     'info-next': () => {
@@ -597,7 +766,8 @@ import { naverRow, naverSheet, checkNaverItem, checkNaverSettings, suggestCatego
         dutyKrw: Math.round((ps[0].duty || 0) + (ps[0].vat || 0)), photoCount: S.photos.length,
         naver: { done: false }, coupang: { done: false } });
       store.set('gh.items', items);
-      if (S.photos.length) photoDb.set(items[0].id, [...S.photos]);
+      if (S.photos.length) { photoDb.set(items[0].id, [...S.photos]); thumbs[items[0].id] = S.photos[0]; }
+      S.resume = null;
       S.upload = { id: items[0].id, plat: 'naver', justSaved: true };
       go('upload');
     },
@@ -629,7 +799,7 @@ import { naverRow, naverSheet, checkNaverItem, checkNaverSettings, suggestCatego
       store.set('gh.items', items); openExcel();
       toast(`${list.length}개를 네이버에 올렸다고 표시했어요.`, () => { before.forEach(([it, v]) => { it.naver = v; }); store.set('gh.items', items); openExcel(); });
     },
-    'list-filter': el => { S.filter = el.dataset.f; go('list'); },
+    'list-filter': el => { S.filter = el.dataset.f; loadThumbs(); go('list'); },
     del: el => {
       const i = items.findIndex(x => x.id === el.dataset.id); if (i < 0) return;
       const [gone] = items.splice(i, 1);
@@ -665,16 +835,19 @@ import { naverRow, naverSheet, checkNaverItem, checkNaverSettings, suggestCatego
     'reset-settings': () => { settings = { ...DEFAULTS }; store.set('gh.settings', settings); render(); toast('처음 값으로 되돌렸어요.'); },
   };
 
-  $app.addEventListener('click', e => {
+  const onClick = e => {
     const el = e.target.closest('[data-act]');
     if (!el || el.tagName === 'INPUT') return;
     actions[el.dataset.act]?.(el);
-  });
+  };
+  $app.addEventListener('click', onClick);
+  $side.addEventListener('click', onClick);
   $app.addEventListener('change', e => {
     if (e.target.dataset.act === 'confirm') actions.confirm(e.target);
     if (e.target.dataset.act === 'upload-check') actions['upload-check'](e.target);
     if (e.target.dataset.photo && e.target.files?.[0]) readPhoto(e.target.files[0]);
     if (e.target.dataset.photos && e.target.files?.length) addPhotos(e.target.files);
+    if (e.target.dataset.of === 'itemId') { S.onew.price = ''; render(); }
     if (e.target.dataset.xsel) { S.xl.sel[e.target.dataset.xsel] = e.target.checked; render(); }
     if (e.target.dataset.xphoto && e.target.files?.length) {
       const id = e.target.dataset.xphoto;
@@ -704,6 +877,9 @@ import { naverRow, naverSheet, checkNaverItem, checkNaverSettings, suggestCatego
       if (/^\d{8}$/.test(t.value.trim())) { it.naverCat = t.value.trim(); store.set('gh.items', items); S.xl.sel[it.id] = !checkNaverItem(it, S.xl.count[it.id] || 0).length; render(); }
       else if (box && S.xl.cats) box.innerHTML = sugChips(it.id, suggestCategories(S.xl.cats, t.value || it.title));
     }
+    if (t.dataset.oq) { S.oq = t.value; document.getElementById('orders-body').innerHTML = ordersBody(orders.filter(o => inPeriod(o, S.op) && o.status === S.of && (!S.oq || `${o.title} ${o.no}`.toLowerCase().includes(S.oq.toLowerCase())))); }
+    if (t.dataset.of) { S.onew[t.dataset.of] = t.value; if (S.error) { S.error = ''; document.querySelector('.err')?.remove(); } }
+    if (t.dataset.track) { const o = orders.find(x => x.id === t.dataset.track); if (o) { o.track = t.value.slice(0, 40); saveOrders(); } }
     if (t.dataset.q) { S.q = t.value; document.getElementById('list-body').innerHTML = listBody(filtered()); }
     if (t.dataset.set) { settings[t.dataset.set] = Number(t.value) || 0; store.set('gh.settings', settings); }
     if (t.dataset.price) {
@@ -726,8 +902,9 @@ import { naverRow, naverSheet, checkNaverItem, checkNaverSettings, suggestCatego
     }
     settings = { ...DEFAULTS, ...store.get('gh.settings', {}) };
     items = store.get('gh.items', []).map((it, i) => ({ id: it.id || `old-${i}-${it.date}`, naver: { done: false }, coupang: { done: false }, ...it }));
+    orders = store.get('gh.orders', []);
     if (!takeImport() && saved && saved.screen) S = { ...blank(), ...saved };
-    render();
+    render(); loadThumbs();
     addEventListener('hashchange', () => { if (takeImport()) { lastScreen = null; render(); } });
   }
   window.claude?.hot?.ready ? window.claude.hot.ready(start) : start(window.claude?.hot?.data);
