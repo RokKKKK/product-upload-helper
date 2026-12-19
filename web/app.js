@@ -1,6 +1,9 @@
 import { load as parseYaml } from './vendor/js-yaml.js';
 import { judge, mergeLevel, LEVEL_TEXT, profit, recommendPrice, won, buildPrompt, parseAnswer, detailBlocks, DEFAULT_SHIPPING } from './logic.js';
 import { detailHtml, detailCanvas } from './detail.js';
+import { xlsx, zip } from './xlsx.js';
+import { photos as photoDb, dataUrlBytes } from './photodb.js';
+import { naverRow, naverSheet, checkNaverItem, checkNaverSettings, suggestCategories, cleanCode, price10, photoNames } from './naver-excel.js';
 
 {
   const $app = document.getElementById('app');
@@ -26,7 +29,7 @@ import { detailHtml, detailCanvas } from './detail.js';
     product: { link: '', name: '', priceCny: '', chinaShipCny: '', memo: '', images: [], detailImages: [], photo: '' },
     detail: { intro: '', features: [{}, {}, {}], specsText: '', caution: '', shipping: '' }, photos: [],
     priceChoices: [], imported: false,
-    filter: 'all', q: '', answers: {}, confirmed: false, prices: {}, gpt: '', title: '', tags: '', error: '',
+    filter: 'all', q: '', xl: null, answers: {}, confirmed: false, prices: {}, gpt: '', title: '', tags: '', error: '',
   });
   let S = blank();
   let settings = {};
@@ -78,6 +81,7 @@ import { detailHtml, detailCanvas } from './detail.js';
       </div>
       ${items.length ? `<div class="card" style="gap:0"><div class="head-row"><h2>최근 상품</h2><button class="link" data-act="list-filter" data-f="all">전체 보기 (${items.length})</button></div>
         ${items.slice(0, 3).map(itemRow).join('')}</div>` : ''}
+      ${items.length ? `<button class="btn out" data-act="excel">네이버에 여러 개 한 번에 올리기 (엑셀)</button>` : ''}
       <button class="btn sec" data-act="soon">잘 팔리는 상품부터 찾기 (준비 중)</button>`;
     },
 
@@ -290,7 +294,70 @@ import { detailHtml, detailCanvas } from './detail.js';
       <div class="tabs" role="tablist">${tabs.map(([f, t]) => `<button role="tab" aria-selected="${S.filter === f}" data-act="list-filter" data-f="${f}">${t}</button>`).join('')}</div>
       <input id="f-q" type="text" data-q="1" value="${esc(S.q)}" placeholder="상품 이름으로 찾기" aria-label="상품 이름으로 찾기">
       <div class="card" style="gap:0" id="list-body">${listBody(shown)}</div>
-      <div class="actions"><button class="btn pri" data-act="new">새 상품 확인하기</button></div>`;
+      <div class="actions"><button class="btn pri" data-act="new">새 상품 확인하기</button>
+        ${items.length ? '<button class="btn out" data-act="excel">네이버에 여러 개 한 번에 올리기 (엑셀)</button>' : ''}</div>`;
+    },
+
+    excel: () => {
+      const X = S.xl; const todo = xlItems();
+      const setp = checkNaverSettings(settings);
+      const chosen = todo.filter(it => X.sel[it.id] && !checkNaverItem(it, X.count[it.id] || 0).length);
+      const common = [
+        ['naverOriginCode', '원산지코드 (중국)', '판매자센터 상품 일괄등록 화면의 "원산지 찾기"에서 중국 번호를 찾아 그대로 넣어요.'],
+        ['naverImporter', '수입사', '구매대행이면 보통 내 가게 이름을 넣어요.'],
+        ['naverStock', '재고 수량', '상품마다 같은 수로 넣어요.'],
+        ['naverShipTemplate', '배송비 템플릿 번호 (있으면)', '상품관리 → 템플릿관리 → 배송비 템플릿에 있는 번호예요. 넣으면 아래 택배 칸은 안 써요.'],
+        ['naverCourier', '택배사코드', '"택배사코드 찾기"에서 확인해요. 예: CJGLS'],
+        ['naverReturnFee', '반품 배송비 (원)', ''],
+        ['naverExchangeFee', '교환 배송비 (원)', ''],
+        ['naverAsTemplate', 'A/S 템플릿 번호 (있으면)', '넣으면 아래 두 칸은 안 써요.'],
+        ['naverAsPhone', '문의 전화번호', '숫자와 - 만 써요.'],
+        ['naverAsInfo', '문의 안내 문구', ''],
+      ];
+      const bad = new Set(setp.map(x => x.key));
+      return `
+      <div class="progress"><div class="row"><span>네이버 엑셀 등록</span><button class="link" data-act="home">처음으로</button></div></div>
+      <h1>네이버에 여러 상품을 한 번에 올려요</h1>
+      <p class="lead">엑셀 파일과 사진 묶음을 받아서, 네이버 판매자센터의 "상품 일괄등록"에 올리면 돼요.</p>
+
+      <div class="card">
+        <div class="head-row"><h2>1. 처음 한 번만 넣는 정보</h2>${setp.length ? '' : '<span class="badge green sm">✅ 다 넣었어요</span>'}</div>
+        ${setp.length || X.openCommon ? `
+          ${setp.length ? `<p class="small">빠진 칸 ${setp.length}개를 채워 주세요. 한 번 넣으면 다음부터는 그대로 써요.</p>` : ''}
+          ${common.map(([k, t, help]) => `<label class="field${bad.has(k) ? ' need' : ''}">${t}
+            <input id="n-${k}" type="text" inputmode="${/Fee|Stock/.test(k) ? 'numeric' : 'text'}" data-nset="${k}" value="${esc(settings[k] ?? '')}">
+            ${help ? `<span class="small">${help}</span>` : ''}</label>`).join('')}
+          <p class="small">이 값들은 이 컴퓨터에만 저장돼요.</p>`
+        : '<button class="link" style="align-self:flex-start" data-act="xl-common">넣은 정보 고치기</button>'}
+      </div>
+
+      <div class="card" style="gap:0">
+        <div class="head-row"><h2>2. 올릴 상품 고르기</h2><span class="small">${chosen.length}개 골랐어요</span></div>
+        ${todo.length ? todo.map(xlRow).join('') : '<p class="empty">네이버에 올릴 상품이 없어요. 모두 올렸어요.</p>'}
+      </div>
+
+      <div class="card">
+        <h2>3. 파일 받기</h2>
+        ${setp.length ? '<p class="err" role="alert">1번의 빠진 칸을 먼저 채워 주세요.</p>' : ''}
+        <button class="btn pri" data-act="xl-excel" ${!chosen.length || setp.length ? 'disabled' : ''}>엑셀 파일 받기 (${chosen.length}개)</button>
+        <button class="btn out" data-act="xl-zip" ${!chosen.length ? 'disabled' : ''}>사진 묶음 받기</button>
+        <p class="small">두 파일 모두 "다운로드" 폴더에 저장돼요. 사진 이름은 엑셀에 적힌 이름과 같아요.</p>
+      </div>
+
+      <div class="card">
+        <h2>4. 판매자센터에 올리기</h2>
+        <ol class="steps-list">
+          <li>판매자센터 왼쪽 메뉴 <strong>상품관리 → 상품 일괄등록</strong>을 열어요.</li>
+          <li>받은 <strong>사진 묶음</strong>을 두 번 눌러 연 다음, 사진들을 <strong>이미지 업로드</strong>에 먼저 올려요.</li>
+          <li><strong>엑셀 파일</strong>을 올리고 등록 결과를 확인해요. 실패한 상품은 이유를 보고 고쳐요.</li>
+          <li>상세설명에는 글만 들어가요. 등록된 상품을 열어 <strong>상세페이지 사진</strong>을 넣어 주면 더 좋아요.</li>
+        </ol>
+        <a class="btn out" href="${PLATS.naver.url}" target="_blank" rel="noopener">네이버 판매자센터 열기</a>
+      </div>
+      <div class="actions">
+        <button class="btn out" data-act="xl-done" ${!chosen.length ? 'disabled' : ''}>골라 둔 ${chosen.length}개를 네이버에 올렸어요</button>
+        <button class="btn sec" data-act="home">나중에 할게요</button>
+      </div>`;
     },
 
     settings: () => `
@@ -368,22 +435,63 @@ import { detailHtml, detailCanvas } from './detail.js';
   });
   const previewHtml = () => detailHtml(detailBlocks(detailData(), S.photos));
   // 사진 여러 장을 860px 폭으로 줄여서 보관
-  function addPhotos(files) {
-    const list = [...files].slice(0, 8 - S.photos.length);
-    let left = list.length;
-    list.forEach(file => {
-      const img = new Image();
-      img.onload = () => {
-        const k = Math.min(1, 860 / img.width);
-        const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
-        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-        S.photos.push(c.toDataURL('image/jpeg', 0.85)); URL.revokeObjectURL(img.src);
-        if (--left === 0) render();
-      };
-      img.onerror = () => { toast('열 수 없는 사진이 있어요. 다른 사진을 골라 주세요.'); if (--left === 0) render(); };
-      img.src = URL.createObjectURL(file);
-    });
+  const resize = file => new Promise(ok => {
+    const img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, 860 / img.width);
+      const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(img.src); ok(c.toDataURL('image/jpeg', 0.85));
+    };
+    img.onerror = () => { URL.revokeObjectURL(img.src); ok(null); };
+    img.src = URL.createObjectURL(file);
+  });
+  async function resizeAll(files, max) {
+    const out = await Promise.all([...files].slice(0, max).map(resize));
+    if (out.includes(null)) toast('열 수 없는 사진이 있어요. 다른 사진을 골라 주세요.');
+    return out.filter(Boolean);
   }
+  async function addPhotos(files) {
+    S.photos.push(...await resizeAll(files, 8 - S.photos.length));
+    render();
+  }
+  // ── 네이버 엑셀 ──
+  const xlItems = () => items.filter(it => !it.naver?.done && it.level !== 'red');
+  const xlRow = it => {
+    const X = S.xl; const n = X.count[it.id] || 0; const probs = checkNaverItem(it, n);
+    const ready = !probs.length; const cat = it.naverCat && catName(it.naverCat);
+    const sug = !it.naverCat && X.cats ? suggestCategories(X.cats, X.q[it.id] || it.title) : [];
+    return `<div class="item">
+      <div class="top"><label class="check" style="min-height:auto"><input type="checkbox" data-xsel="${esc(it.id)}" ${X.sel[it.id] ? 'checked' : ''} ${ready ? '' : 'disabled'}><strong>${esc(it.title)}</strong></label>
+        ${ready ? '<span class="badge green sm">✅ 준비 끝</span>' : `<span class="badge yellow sm">⚠️ ${probs.length}가지 남음</span>`}</div>
+      <span class="small num">판매가 ${won(price10(it.naverPrice))} · 사진 ${n}장${cat ? ` · ${esc(cat)}` : ''}</span>
+      ${it.naverCat ? `<button class="link" style="align-self:flex-start" data-act="xl-cat-clear" data-id="${esc(it.id)}">카테고리 바꾸기</button>` : `
+        <div class="catpick"><span class="small">카테고리를 골라 주세요${X.cats ? '' : ' (목록을 불러오는 중…)'}</span>
+          <input type="text" data-xq="${esc(it.id)}" value="${esc(X.q[it.id] || '')}" placeholder="예: 도시락, 랜턴" aria-label="카테고리 찾기">
+          <div class="chips" id="sug-${esc(it.id)}">${sugChips(it.id, sug)}</div></div>`}
+      ${n ? '' : `<label class="btn out file-btn">상품 사진 넣기<input type="file" accept="image/*" multiple data-xphoto="${esc(it.id)}"></label>`}
+      ${probs.filter(p => !/카테고리|사진/.test(p)).map(p => `<span class="small">${esc(p)}</span>`).join('')}
+    </div>`;
+  };
+  const sugChips = (id, sug) => (sug.length ? sug.map(c => `<button class="chip" data-act="xl-cat" data-id="${esc(id)}" data-cat="${c.id}">${esc(c.path.split('>').slice(-2).join(' › '))}</button>`).join('')
+    : '<span class="small">맞는 카테고리가 없으면 다른 낱말로 찾아요. 판매자센터 "카테고리 찾기"의 8자리 번호를 넣어도 돼요.</span>');
+  const catName = id => S.xl.cats?.find(c => c[0] === String(id))?.[1].split('>').slice(-2).join(' › ') || `카테고리 ${id}`;
+  async function openExcel() {
+    S.xl = { sel: {}, count: {}, q: {}, cats: S.xl?.cats || null, openCommon: false };
+    go('excel');
+    const todo = xlItems();
+    await Promise.all(todo.map(async it => { S.xl.count[it.id] = (await photoDb.get(it.id)).length; }));
+    todo.forEach(it => { S.xl.sel[it.id] = !checkNaverItem(it, S.xl.count[it.id]).length; });
+    if (!S.xl.cats) { try { S.xl.cats = await fetch('naver-categories.json').then(r => r.json()); } catch { S.xl.cats = []; } }
+    if (S.screen === 'excel') render();
+  }
+  const download = (bytes, name, type) => {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([bytes], { type })); a.download = name;
+    document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  };
+  const xlChosen = () => xlItems().filter(it => S.xl.sel[it.id] && !checkNaverItem(it, S.xl.count[it.id] || 0).length);
+  const stamp = () => { const d = new Date(); return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}_${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}`; };
+
   const pending = () => items.filter(it => PLAT_ORDER.some(k => !it[k]?.done)).length;
   // 복사: 안 되면 글을 보여 주고 직접 복사하게 함
   async function copyText(text, okMsg, fallbackId) {
@@ -465,10 +573,40 @@ import { detailHtml, detailCanvas } from './detail.js';
       items.unshift({ title: S.title || S.product.name, level: v.level, link: S.product.link, tags: S.tags,
         naverPrice: ps[0].price, naverLeft: ps[0].left, coupangPrice: ps[1].price, coupangLeft: ps[1].left,
         date: today(), image: S.product.images?.[0] || '', id: String(Date.now()), detail: detailData(),
+        dutyKrw: Math.round((ps[0].duty || 0) + (ps[0].vat || 0)), photoCount: S.photos.length,
         naver: { done: false }, coupang: { done: false } });
       store.set('gh.items', items);
+      if (S.photos.length) photoDb.set(items[0].id, [...S.photos]);
       S.upload = { id: items[0].id, plat: 'naver', justSaved: true };
       go('upload');
+    },
+    excel: () => openExcel(),
+    'xl-common': () => { S.xl.openCommon = true; render(); },
+    'xl-cat': el => { const it = items.find(x => x.id === el.dataset.id); it.naverCat = el.dataset.cat; store.set('gh.items', items); S.xl.sel[it.id] = !checkNaverItem(it, S.xl.count[it.id] || 0).length; render(); },
+    'xl-cat-clear': el => { const it = items.find(x => x.id === el.dataset.id); delete it.naverCat; S.xl.sel[it.id] = false; store.set('gh.items', items); render(); },
+    'xl-excel': () => {
+      const list = xlChosen();
+      const { rows, merges, headRows } = naverSheet(list.map(it => naverRow(it, settings, S.xl.count[it.id])));
+      download(xlsx(rows, { sheet: '일괄등록', merges, headRows, widths: rows[1].map(k => (k === '상품명' ? 40 : k === '상세설명' ? 50 : 16)) }),
+        `네이버_일괄등록_${stamp()}.xlsx`, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      toast(`엑셀 파일을 저장했어요. 상품 ${list.length}개가 들어 있어요.`);
+    },
+    'xl-zip': async el => {
+      el.disabled = true; el.textContent = '사진을 모으고 있어요…';
+      const files = [];
+      for (const it of xlChosen()) {
+        const ph = await photoDb.get(it.id);
+        photoNames(cleanCode(it.code || `GH${it.id}`), ph.length).forEach((name, i) => files.push({ name, data: dataUrlBytes(ph[i]) }));
+      }
+      download(zip(files), `네이버_사진_${stamp()}.zip`, 'application/zip');
+      toast(`사진 ${files.length}장을 묶어서 저장했어요.`);
+      el.disabled = false; el.textContent = '사진 묶음 받기';
+    },
+    'xl-done': () => {
+      const list = xlChosen(); const before = list.map(it => [it, it.naver]);
+      list.forEach(it => { it.naver = { done: true, date: today() }; });
+      store.set('gh.items', items); openExcel();
+      toast(`${list.length}개를 네이버에 올렸다고 표시했어요.`, () => { before.forEach(([it, v]) => { it.naver = v; }); store.set('gh.items', items); openExcel(); });
     },
     'list-filter': el => { S.filter = el.dataset.f; go('list'); },
     del: el => {
@@ -516,6 +654,16 @@ import { detailHtml, detailCanvas } from './detail.js';
     if (e.target.dataset.act === 'upload-check') actions['upload-check'](e.target);
     if (e.target.dataset.photo && e.target.files?.[0]) readPhoto(e.target.files[0]);
     if (e.target.dataset.photos && e.target.files?.length) addPhotos(e.target.files);
+    if (e.target.dataset.xsel) { S.xl.sel[e.target.dataset.xsel] = e.target.checked; render(); }
+    if (e.target.dataset.xphoto && e.target.files?.length) {
+      const id = e.target.dataset.xphoto;
+      resizeAll(e.target.files, 10).then(async list => {
+        if (!list.length) return;
+        await photoDb.set(id, list); S.xl.count[id] = list.length;
+        const it = items.find(x => x.id === id); S.xl.sel[id] = !checkNaverItem(it, list.length).length; render();
+      });
+    }
+    if (e.target.dataset.nset) setTimeout(() => { const id = document.activeElement?.id; render(); if (id) document.getElementById(id)?.focus(); }, 0);
   });
   $app.addEventListener('input', e => {
     const t = e.target;
@@ -527,6 +675,14 @@ import { detailHtml, detailCanvas } from './detail.js';
     }
     if (t.dataset.feat) { S.detail.features[Number(t.dataset.feat)] = { ...S.detail.features[Number(t.dataset.feat)], [t.dataset.k]: t.value }; }
     if (S.screen === 'detail' && (t.dataset.bind || t.dataset.feat)) { const pv = document.getElementById('dp-preview'); if (pv) pv.innerHTML = previewHtml(); }
+    if (t.dataset.nset) { settings[t.dataset.nset] = t.value.trim(); store.set('gh.settings', settings); }
+    if (t.dataset.xq) {
+      S.xl.q[t.dataset.xq] = t.value;
+      const it = items.find(x => x.id === t.dataset.xq);
+      const box = document.getElementById(`sug-${t.dataset.xq}`);
+      if (/^\d{8}$/.test(t.value.trim())) { it.naverCat = t.value.trim(); store.set('gh.items', items); S.xl.sel[it.id] = !checkNaverItem(it, S.xl.count[it.id] || 0).length; render(); }
+      else if (box && S.xl.cats) box.innerHTML = sugChips(it.id, suggestCategories(S.xl.cats, t.value || it.title));
+    }
     if (t.dataset.q) { S.q = t.value; document.getElementById('list-body').innerHTML = listBody(filtered()); }
     if (t.dataset.set) { settings[t.dataset.set] = Number(t.value) || 0; store.set('gh.settings', settings); }
     if (t.dataset.price) {

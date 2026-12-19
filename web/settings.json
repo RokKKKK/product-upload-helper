@@ -10,5 +10,16 @@
   "naverFeeRate": 5.5,
   "coupangFeeRate": 10.8,
   "targetMarginRate": 25,
-  "minMarginRate": 15
+  "minMarginRate": 15,
+  "_네이버엑셀": "네이버 상품 일괄등록 엑셀에 공통으로 들어가는 값. 원산지코드·수입사·전화번호는 판매자마다 달라서 비워 둠(화면에서 한 번 넣음). 택배사·반품/교환 배송비는 예시값.",
+  "naverStock": 99,
+  "naverOriginCode": "",
+  "naverImporter": "",
+  "naverShipTemplate": "",
+  "naverCourier": "CJGLS",
+  "naverReturnFee": 20000,
+  "naverExchangeFee": 40000,
+  "naverAsTemplate": "",
+  "naverAsPhone": "",
+  "naverAsInfo": "해외 구매대행 상품이라 국내 A/S가 어려울 수 있어요. 궁금한 점은 톡톡 문의로 남겨 주세요."
 }

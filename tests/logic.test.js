@@ -88,3 +88,32 @@ test('ChatGPT 답에서 상세페이지 문구를 읽음', async () => {
   assert.ok(blocks.some(b => b.type === 'specs'));
   assert.ok(!JSON.stringify(blocks).includes('반품'));
 });
+
+test('네이버 엑셀: 양식 칸 93개, 필수 칸 채움, 판매가 10원 단위', async () => {
+  const m = await import('../web/naver-excel.js');
+  assert.equal(m.NAVER_COLUMNS.length, 93);
+  const cfg = { naverOriginCode: '0200037', naverImporter: '내가게', naverStock: 99, naverCourier: 'CJGLS', naverReturnFee: 20000, naverExchangeFee: 40000, naverAsPhone: '010-0000-0000', naverAsInfo: '톡톡 문의' };
+  assert.deepEqual(m.checkNaverSettings(cfg), []);
+  assert.ok(m.checkNaverSettings({}).length >= 3);
+  const it = { id: '1734', title: '접이식 "실리콘" 도시락통*', naverPrice: 16384, naverCat: '50003307', level: 'yellow', detail: { intro: '<b>소개</b>', features: [], specs: [] } };
+  assert.deepEqual(m.checkNaverItem(it, 2), []);
+  assert.ok(m.checkNaverItem({ ...it, naverCat: '' }, 0).length === 2);
+  const row = m.naverRow(it, cfg, 2);
+  const col = k => row[m.NAVER_COLUMNS.indexOf(k)];
+  assert.equal(col('상품명'), '접이식 실리콘 도시락통');
+  assert.equal(col('판매가'), 16390);
+  assert.equal(col('대표이미지'), 'GH1734_1.jpg');
+  assert.equal(col('추가이미지'), 'GH1734_2.jpg');
+  assert.equal(col('배송방법'), '택배\u201a 소포\u201a 등기');
+  assert.ok(col('상세설명').includes('&lt;b&gt;'));
+  assert.ok(!col('상세설명').includes('<a '));
+  assert.equal(m.naverRow(it, { ...cfg, naverShipTemplate: '123' }, 1)[m.NAVER_COLUMNS.indexOf('배송방법')], '');
+  assert.equal(m.checkNaverItem({ ...it, level: 'red' }, 1).length, 1);
+});
+
+test('엑셀 파일(zip) 구조', async () => {
+  const { xlsx, colName } = await import('../web/xlsx.js');
+  assert.equal(colName(0), 'A'); assert.equal(colName(25), 'Z'); assert.equal(colName(26), 'AA'); assert.equal(colName(92), 'CO');
+  const b = xlsx([['a', 1], ['한글\n줄', '']]);
+  assert.equal(b[0], 0x50); assert.equal(b[1], 0x4b);
+});
